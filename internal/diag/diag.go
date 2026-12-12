@@ -144,6 +144,11 @@ const (
 	// uninstall, status, pair, or unpair failed, for example because the
 	// service manager refused the unit. It never means the caller was refused.
 	DaemonServiceFailed = "MM_DAEMON_SERVICE_FAILED"
+	// Added with Machine secrets: SecretNotFound means the named secret is
+	// absent from the selected store; SecretFailed means the store refused
+	// or failed the operation (modes, ownership, keychain or enclave errors).
+	SecretNotFound = "MM_SECRET_NOT_FOUND"
+	SecretFailed   = "MM_SECRET_FAILED"
 	// Added with the local channel. Peer identity is checked first and is
 	// never sufficient; the request must also be signed by the live pairing.
 	DaemonUnsigned    = "MM_DAEMON_UNSIGNED"
@@ -273,6 +278,8 @@ var registry = map[string]int{
 	OutputWriteFailed:           ExitFailure,
 	DaemonCallerRefused:         ExitFailure,
 	DaemonServiceFailed:         ExitFailure,
+	SecretNotFound:              ExitFailure,
+	SecretFailed:                ExitFailure,
 	DaemonUnsigned:              ExitFailure,
 	DaemonUnknownKey:            ExitFailure,
 	DaemonTampered:              ExitFailure,
