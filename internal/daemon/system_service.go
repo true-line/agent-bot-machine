@@ -2,7 +2,7 @@ package daemon
 
 import (
 	"fmt"
-	"path/filepath"
+	"path"
 	"strings"
 )
 
@@ -20,11 +20,11 @@ const SystemDaemonLabel = darwinServiceLabel
 
 func systemDaemonPlist(executable, user, home string) (string, error) {
 	switch {
-	case !filepath.IsAbs(executable) || filepath.Clean(executable) != executable:
+	case !path.IsAbs(executable) || path.Clean(executable) != executable:
 		return "", fmt.Errorf("daemon executable %q must be a clean absolute path", executable)
 	case user == "" || user == "root" || strings.ContainsAny(user, "<>&\n"):
 		return "", fmt.Errorf("daemon user %q is not a usable prefix owner", user)
-	case !filepath.IsAbs(home) || filepath.Clean(home) != home:
+	case !path.IsAbs(home) || path.Clean(home) != home:
 		return "", fmt.Errorf("home %q must be a clean absolute path", home)
 	}
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
@@ -64,7 +64,7 @@ func systemDaemonPlist(executable, user, home string) (string, error) {
 // opt link /opt/homebrew/opt/managed-machine/bin/managed-machine, so the
 // LaunchDaemon keeps working across brew upgrades. Other paths are kept.
 func stableHomebrewExecutable(prefix, executable string) string {
-	cellar := filepath.Join(prefix, "Cellar") + "/"
+	cellar := path.Join(prefix, "Cellar") + "/"
 	rest, ok := strings.CutPrefix(executable, cellar)
 	if !ok {
 		return executable
@@ -73,5 +73,5 @@ func stableHomebrewExecutable(prefix, executable string) string {
 	if len(parts) != 3 || parts[0] == "" || parts[1] == "" {
 		return executable
 	}
-	return filepath.Join(prefix, "opt", parts[0], parts[2])
+	return path.Join(prefix, "opt", parts[0], parts[2])
 }
