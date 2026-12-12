@@ -426,6 +426,16 @@ type darwinKeychainStore struct {
 	service      string
 	account      string
 	keychainPath string
+	// secretLimit is zero for the daemon's 32-byte seed. A positive value
+	// stores an operator secret of 1 to secretLimit bytes instead.
+	secretLimit int
+}
+
+func (s darwinKeychainStore) validLength(n int) bool {
+	if s.secretLimit > 0 {
+		return n > 0 && n <= s.secretLimit
+	}
+	return n == ed25519.SeedSize
 }
 
 // defaultKeyStore returns a darwinKeychainStore backed by a dedicated file
@@ -627,7 +637,7 @@ func (s darwinKeychainStore) Load(repair bool) ([]byte, bool, error) {
 			}
 			return nil, false, err
 		}
-		if len(raw) != ed25519.SeedSize {
+		if !s.validLength(len(raw)) {
 			zeroBytes(raw)
 			return nil, false, fmt.Errorf("keychain item has invalid length %d", len(raw))
 		}
@@ -658,7 +668,7 @@ func (s darwinKeychainStore) Load(repair bool) ([]byte, bool, error) {
 //     pre-planted item) does Save delete it and re-add with a fresh self-only
 //     SecAccessRef.
 func (s darwinKeychainStore) Save(seed []byte) error {
-	if len(seed) != ed25519.SeedSize {
+	if !s.validLength(len(seed)) {
 		return os.ErrInvalid
 	}
 	kc, searchList, err := s.openDedicatedKeychain(true)
