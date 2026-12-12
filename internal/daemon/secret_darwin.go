@@ -3,14 +3,10 @@
 package daemon
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 )
 
 // SecretLimit bounds an operator secret in every Machine secret store.
@@ -60,42 +56,4 @@ func EnclaveOpen(ctx context.Context, home string, sealed []byte) ([]byte, error
 		return nil, errors.New("sealed secret has an invalid size")
 	}
 	return runEnclaveKeyd(ctx, home, "enclave-open", sealed)
-}
-
-func runEnclaveKeyd(ctx context.Context, home, verb string, input []byte) ([]byte, error) {
-	executable, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
-	path, _, err := deviceKeydPackagePath(executable)
-	if err != nil {
-		return nil, err
-	}
-	parent, cwd, err := openDeviceKeydParent(path)
-	if err != nil {
-		return nil, fmt.Errorf("bundled keyd is not usable for Secure Enclave secrets: %w", err)
-	}
-	defer parent.Close()
-	if err := verifyDeviceCode(ctx, cwd, "agent-bot-keyd", deviceKeydRequirement); err != nil {
-		return nil, fmt.Errorf("bundled keyd %q failed code signature verification", path)
-	}
-	cmd := exec.CommandContext(ctx, "./agent-bot-keyd", verb)
-	cmd.Dir = cwd
-	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
-	cmd.Stdin = bytes.NewReader(input)
-	out := keydOutput{limit: SecretLimit + 8192}
-	var stderr bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(stderr.String()), "agent-bot-keyd:"))
-		if len(msg) > 300 {
-			msg = msg[:300]
-		}
-		if msg == "" {
-			msg = err.Error()
-		}
-		return nil, fmt.Errorf("keyd %s: %s", verb, msg)
-	}
-	return out.buf.Bytes(), nil
 }

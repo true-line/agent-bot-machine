@@ -201,6 +201,7 @@ func main() {
 			}),
 			daemon.Command(daemonDeps),
 			daemon.UninstallCommand(daemonDeps),
+			daemon.SystemCommand(),
 			secret.Command(secret.Deps{
 				Caller: func() (daemon.Caller, error) { return currentCaller(os.Environ()) },
 				Home:   os.UserHomeDir,
