@@ -101,7 +101,8 @@ status is running when the socket accepts, installed when only the unit
 file exists, and absent otherwise. channel=signed is the RPC proof.
 They refuse root, agent accounts, agent sessions, and a foreign home.
 The unit is a LaunchAgent, a systemd user unit, or a Windows service
-description. Nothing is registered with a system service manager.`,
+description. On macOS, sudo managed-machine system-daemon install moves it to
+a system LaunchDaemon that runs as the prefix owner; these verbs then refuse.`,
 		Run: func(ctx cli.Context, args []string) cli.Result {
 			return run(deps, ctx, args)
 		},
@@ -174,6 +175,12 @@ func run(deps Deps, ctx cli.Context, args []string) (result cli.Result) {
 	goos := deps.GOOS
 	if goos == "" {
 		goos = hostOS()
+	}
+	if goos == "darwin" && SystemDaemonInstalled() {
+		switch verb {
+		case "install", "start", "stop", "uninstall":
+			return serviceFailed(fmt.Errorf("Machine runs as the system LaunchDaemon %s; use 'sudo managed-machine system-daemon uninstall' before %s", SystemDaemonPath, verb))
+		}
 	}
 	if identitySet && (verb != "run" || goos != "darwin" || !exactKey(requiredIdentity)) {
 		return cli.Result{Diagnostic: command.UsageErr("--require-identity takes the paired Machine's lowercase SHA-256 fingerprint with daemon run on macOS")}
@@ -269,7 +276,11 @@ func run(deps Deps, ctx cli.Context, args []string) (result cli.Result) {
 			return serviceFailed(err)
 		}
 		sock := ChannelSocket()
-		rec := output.New().Set("service", "agent-machine").Set("scope", "user").Set("state", serviceState(on, SocketListening(sock))).Set("os", goos)
+		scope := "user"
+		if goos == "darwin" && SystemDaemonInstalled() {
+			on, scope = true, "system"
+		}
+		rec := output.New().Set("service", "agent-machine").Set("scope", scope).Set("state", serviceState(on, SocketListening(sock))).Set("os", goos)
 		key := filepath.Join(stateDir(root), "client.key")
 		if handled, res, rpcErr := signedRPC(caller, sock, key, "status", ""); handled && rpcErr == nil && res.OK {
 			rec.Set("channel", "signed").Set("daemon", res.State)
