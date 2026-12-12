@@ -134,6 +134,13 @@ func TestEnclaveStoreKeepsOnlySealedBlob(t *testing.T) {
 	if got, err := e.Get("k"); err != nil || string(got) != "plain" {
 		t.Fatalf("open %q %v", got, err)
 	}
+	// A maximum-size secret seals to a larger blob, which must still store.
+	e.seal = func(_ context.Context, _ string, p []byte) ([]byte, error) {
+		return append(make([]byte, 500), p...), nil
+	}
+	if err := e.Put("max", make([]byte, Limit)); err != nil {
+		t.Fatalf("max-size enclave secret refused: %v", err)
+	}
 }
 
 func human() (daemon.Caller, error) {

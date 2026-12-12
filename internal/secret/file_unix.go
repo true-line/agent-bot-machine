@@ -65,10 +65,22 @@ func private(info os.FileInfo, path string, want os.FileMode) error {
 }
 
 func (f FileStore) Put(name string, value []byte) error {
-	if err := checkName(name); err != nil {
+	if err := checkValue(value); err != nil {
 		return err
 	}
-	if err := checkValue(value); err != nil {
+	return f.put(name, value)
+}
+
+// putBlob stores an enclave-sealed blob, which is larger than its plaintext.
+func (f FileStore) putBlob(name string, blob []byte) error {
+	if len(blob) == 0 || len(blob) > sealedLimit {
+		return fmt.Errorf("sealed secret is %d bytes; Machine accepts 1 to %d", len(blob), sealedLimit)
+	}
+	return f.put(name, blob)
+}
+
+func (f FileStore) put(name string, value []byte) error {
+	if err := checkName(name); err != nil {
 		return err
 	}
 	if _, err := f.dir(true); err != nil {
@@ -136,11 +148,11 @@ func (f FileStore) Get(name string) ([]byte, error) {
 	if err := private(info, path, 0o600); err != nil {
 		return nil, err
 	}
-	value, err := io.ReadAll(io.LimitReader(file, Limit+8192+1))
+	value, err := io.ReadAll(io.LimitReader(file, sealedLimit+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(value) > Limit+8192 {
+	if len(value) > sealedLimit {
 		return nil, fmt.Errorf("%s is larger than any Machine secret", path)
 	}
 	return value, nil

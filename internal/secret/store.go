@@ -22,6 +22,10 @@ import (
 // Limit is the largest secret value in bytes.
 const Limit = daemon.SecretLimit
 
+// sealedLimit bounds a stored enclave blob: the plaintext plus the enclave
+// key reference, the ephemeral point and the AES-GCM framing.
+const sealedLimit = Limit + 8192
+
 // ErrNotFound means the named secret is not in the store.
 var ErrNotFound = errors.New("secret not found")
 
@@ -144,7 +148,7 @@ func (e enclaveStore) Put(name string, value []byte) error {
 	if err != nil {
 		return err
 	}
-	return e.blobs.Put(name, sealed)
+	return e.blobs.putBlob(name, sealed)
 }
 
 func (e enclaveStore) Get(name string) ([]byte, error) {

@@ -32,8 +32,11 @@ func KeychainSecretPut(state, name string, value []byte) error {
 }
 
 // KeychainSecretGet returns the value under name and whether it exists.
+// It never repairs: the daemon seed's stale-ACL recovery may delete and
+// regenerate its item, but an operator secret cannot be regenerated, so a
+// stale or foreign ACL is returned as an error and the item is kept.
 func KeychainSecretGet(state, name string) ([]byte, bool, error) {
-	return secretKeychain(state, name).Load(true)
+	return secretKeychain(state, name).Load(false)
 }
 
 // KeychainSecretDelete removes name. An absent item is success.
