@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -20,7 +21,13 @@ func TestServeApplyRunsOffTheAcceptLoop(t *testing.T) {
 	pub, priv := keyPair(t)
 	dpub, dpriv := keyPair(t)
 	g := &Gate{Pairing: Pairing{Live: pub}, PeerUID: 501}
-	dir := filepath.Join(t.TempDir(), "state")
+	// A short path: macOS limits a socket path to 104 bytes.
+	base, err := os.MkdirTemp("/tmp", "mm-inst")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(base) })
+	dir := filepath.Join(base, "state")
 	ln, err := Listen(dir)
 	if err != nil {
 		t.Fatal(err)
