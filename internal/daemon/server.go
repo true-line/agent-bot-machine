@@ -139,6 +139,20 @@ func handleConn(conn net.Conn, g *Gate, priv ed25519.PrivateKey, peer func(net.C
 				}
 				res = hooks.reply(req)
 			}
+		} else if installVerb(req.Verb) {
+			// An install runs a package manager and can take minutes. It runs
+			// off the accept loop, one at a time, so status and other short
+			// requests are still answered while Homebrew works.
+			async = true
+			go func() {
+				defer conn.Close()
+				_ = conn.SetDeadline(started.Add(installTimeout))
+				installMu.Lock()
+				response := hooks.reply(req)
+				installMu.Unlock()
+				writeConnResponse(conn, priv, response, requestNonce)
+			}()
+			return
 		} else {
 			if req.Verb == stage2aCooperativeRecoveryVerb || req.Verb == upgradeVerb ||
 				req.Verb == recoveryVerb {
