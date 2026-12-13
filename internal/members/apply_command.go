@@ -39,6 +39,9 @@ type ApplyDeps struct {
 	DaemonState func(owner, home string) (dir, account string, err error)
 	// Root changes the host. When nil, OSRoot.
 	Root func() Root
+	// OwnerPinned reports whether agent-machine's state directory holds an
+	// owner-presence pin. --admin is refused when it is nil or reports true.
+	OwnerPinned func(dir string) (bool, error)
 }
 
 func envMap(environ []string) map[string]string {
@@ -73,8 +76,12 @@ func mapRefusal(err error, fallback, what string) cli.Result {
 // first change, and the order of the checks is the order of the spec: the
 // caller, then the plan, then the approval, then the host.
 func runApply(deps Deps, ctx cli.Context, args []string) cli.Result {
+	admin := len(args) == 2 && args[1] == "--admin"
+	if admin {
+		args = args[:1]
+	}
 	if len(args) != 1 || !plan.ValidID(args[0]) {
-		return cli.Result{Diagnostic: command.UsageErr("members apply takes one saved plan id and nothing else")}
+		return cli.Result{Diagnostic: command.UsageErr("members apply takes one saved plan id and, on macOS, optionally --admin")}
 	}
 	planID := args[0]
 	host, dg := command.DetectHost(ctx)
@@ -178,7 +185,13 @@ func runApply(deps Deps, ctx cli.Context, args []string) cli.Result {
 			return cli.Result{Records: []*output.Record{row}}
 		}
 	}
-	approval, why := loadApproval(h, daemonDir, daemonAccount, planID, platform, deps.Time())
+	var approval Approval
+	var why string
+	if admin {
+		approval, why = adminApproval(deps, saved, platform, owner, daemonDir, daemonAccount)
+	} else {
+		approval, why = loadApproval(h, daemonDir, daemonAccount, planID, platform, deps.Time())
+	}
 	if why != "" {
 		return failure(diag.MembersNotApproved, "plan %s is not approved: %s", planID, why)
 	}
@@ -363,7 +376,7 @@ func loadApproval(h Host, daemonDir, account, planID, platform string, now time.
 		}
 		if !ok {
 			if platform == PlatformDarwin {
-				return Approval{}, "there is no approval. If this macOS Machine has an owner pin, use first-hq for the first dedicated HQ role or the paired HQ CLI's hq-service-recovery for its down service. See managed-machine members --help for approval routes"
+				return Approval{}, "there is no approval. For the plain HQ account plan without an owner pin, run the apply with --admin. If this macOS Machine has an owner pin, use first-hq for the first dedicated HQ role or the paired HQ CLI's hq-service-recovery for its down service. See managed-machine members --help for approval routes"
 			}
 			return Approval{}, "there is no approval. Approve this plan in the local web UI's Approvals tab first"
 		}
