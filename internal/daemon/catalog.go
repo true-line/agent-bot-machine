@@ -96,6 +96,15 @@ type Planner struct {
 	Now      func() time.Time
 }
 
+// snapshot fixes the catalog for one apply or update, so a catalog
+// delivered while it runs cannot change the packages it works through.
+func (p Planner) snapshot() Planner {
+	if p.current != nil {
+		p.Catalog, p.current = p.current(), nil
+	}
+	return p
+}
+
 func (p Planner) catalog() Catalog {
 	if p.current != nil {
 		return p.current()

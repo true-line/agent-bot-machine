@@ -1292,6 +1292,32 @@ needs the owner's password. So the approval binds what is applied to what
 the owner was shown, and sudo keeps an agent from applying it. After S6 the
 signing key is out of the owner's account and the approval stands alone.
 
+### Pilot admin approval on macOS (`--admin`)
+
+Intent: on a Mac without an owner-presence pin, the admin who owns the
+Homebrew prefix can create HQ's `_agent-bot-hq` account with one command,
+the same authority that runs `daemon pair`. Owner-presence pairing replaces
+this in v1.
+
+Target: `sudo managed-machine members apply <plan-id> --admin`. The sudo
+caller must be the account agent-machine runs as; the sudo is the approval
+and no approval file is written. Before any upgrade, harness or approval
+path runs, the saved plan must be the plain macOS HQ plan: HQ account
+`_agent-bot-hq`, directory `none`, no credential accounts, and no service,
+upgrade, harness, Soul or qualification purpose. The plan is then rebuilt
+against the host and must match its saved digest, and the receipt still
+allows one apply.
+
+Acceptance: the plain plan creates `_agent-bot-hq` once and a second apply
+is refused. `--admin` is refused on Linux, for another sudo caller, when an
+owner-presence pin exists or the pin record is unreadable, for credential
+accounts, for another HQ account, and for upgrade and harness plans, in
+each case before any step runs.
+
+Replay: `go test ./internal/members -run 'TestAdminApply' -count=1`, then
+agent-bot-hq's macOS service CI job, which creates the account with
+`--admin` on a real runner.
+
 ### Removal
 
 `members plan` with an account absent from the unique account set plans the

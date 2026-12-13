@@ -197,7 +197,7 @@ func main() {
 					Username: func() (string, error) { return fleet.DefaultUsername(runtime.GOOS) },
 					Now:      time.Now,
 				},
-				ApplyDeps: members.ApplyDeps{DaemonState: membersDaemonState, CheckUpgradePair: daemon.CheckHQUpgradePair},
+				ApplyDeps: members.ApplyDeps{DaemonState: membersDaemonState, CheckUpgradePair: daemon.CheckHQUpgradePair, OwnerPinned: daemon.OwnerPinned},
 			}),
 			daemon.Command(daemonDeps),
 			daemon.UninstallCommand(daemonDeps),

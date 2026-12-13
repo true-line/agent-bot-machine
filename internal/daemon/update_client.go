@@ -79,7 +79,13 @@ func TryRPC(endpoint, keyPath, verb, name string) (bool, Response, error) {
 	if _, err := conn.Write(append(raw, '\n')); err != nil {
 		return true, Response{}, err
 	}
-	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+	wait := 30 * time.Second
+	if installVerb(verb) {
+		// The daemon allows an install its own installTimeout after any
+		// queue time; wait as long, plus queue time for one install ahead.
+		wait = 2 * installTimeout
+	}
+	_ = conn.SetDeadline(time.Now().Add(wait))
 	line, err := bufio.NewReader(conn).ReadBytes('\n')
 	if err != nil {
 		return true, Response{}, err
