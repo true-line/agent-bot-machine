@@ -139,6 +139,23 @@ func handleConn(conn net.Conn, g *Gate, priv ed25519.PrivateKey, peer func(net.C
 				}
 				res = hooks.reply(req)
 			}
+		} else if installVerb(req.Verb) {
+			// An install runs a package manager and can take minutes. It runs
+			// off the accept loop, one at a time, so status and other short
+			// requests are still answered while Homebrew works.
+			async = true
+			go func() {
+				defer conn.Close()
+				// Queue time behind another install does not count
+				// against this one; the read side of the connection is
+				// already done.
+				installMu.Lock()
+				_ = conn.SetDeadline(time.Now().Add(installTimeout))
+				response := hooks.reply(req)
+				installMu.Unlock()
+				writeConnResponse(conn, priv, response, requestNonce)
+			}()
+			return
 		} else {
 			if req.Verb == stage2aCooperativeRecoveryVerb || req.Verb == upgradeVerb ||
 				req.Verb == recoveryVerb {
@@ -215,6 +232,8 @@ type Hooks struct {
 	Apply    func(planID, name, option, target, soul, harness, session string) string
 	Update   func(name, soul, harness, session string) (string, string)
 	Catalog  func(req Request) (string, string, string)
+	// Defaults reads or writes one macOS user default (defaults.go).
+	Defaults func(req Request) Response
 	// MembersPlans lists or fetches fixed saved plans from the prefix owner's store.
 	MembersPlans    func(option, id string) ([]byte, error)
 	ServiceRecovery func(Request) Response
@@ -278,6 +297,11 @@ func (h Hooks) reply(req Request) Response {
 			h.OnReceipt()
 		}
 		return Response{OK: true, State: "updated", Message: ids}
+	case defaultsVerb:
+		if h.Defaults == nil {
+			return refused(diag.DaemonUnimplemented, "defaults is only served on macOS")
+		}
+		return h.Defaults(req)
 	case "catalog":
 		if h.Catalog == nil {
 			return refused(diag.DaemonUnimplemented, "catalog is not served yet")

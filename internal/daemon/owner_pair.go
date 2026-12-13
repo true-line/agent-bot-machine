@@ -73,6 +73,13 @@ func exactKey(s string) bool {
 	return err == nil && len(key) == 32 && hex.EncodeToString(key) == s
 }
 
+// OwnerPinned reports whether the state directory holds an owner-presence
+// pairing record. A record that is present but unreadable is an error.
+func OwnerPinned(dir string) (bool, error) {
+	st, err := readOwnerPairState(dir)
+	return st != nil, err
+}
+
 func readOwnerPairState(dir string) (*ownerPairState, error) {
 	path := filepath.Join(dir, ownerPairFile)
 	info, err := os.Lstat(path)

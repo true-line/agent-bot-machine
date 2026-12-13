@@ -53,6 +53,7 @@ const usage = `Usage: managed-machine members plan [--hq-account <account>] (--h
        managed-machine members plan --harness-launch-retire <installed-plan-id>
        managed-machine members plan --harness-qualification <request.json>
        sudo managed-machine members apply <plan-id>
+       sudo managed-machine members apply <plan-id> --admin   (macOS, plain HQ account plan, no owner pin)
 
 Plan the account HQ runs in, one OS account per harness credential, the broker
 endpoint directories HQ verifies, the tmpfiles entry that recreates them at
@@ -71,6 +72,10 @@ verified launchd service.
 apply needs root and owner approval of the exact plan ID and digest.
 On Linux and on macOS channels that accept approve-members, the owner uses
 the local web UI's Approvals tab.
+On macOS without an owner pin, the account agent-machine runs as (the
+Homebrew prefix owner) approves the plain HQ account plan by running the
+apply itself with --admin. The plan is still rebuilt and must match its
+saved digest, and it applies once.
 A macOS Machine with an owner pin supports these transfers for local owner review:
   First dedicated HQ role: the prefix administrator exports the plan with
   managed-machine daemon first-hq export <plan-id> and submits the owner proof
