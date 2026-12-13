@@ -1,0 +1,89 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/qwts/managed-machine/internal/diag"
+)
+
+type fakeDefaults struct {
+	calls  []string
+	values map[string]string
+	types  map[string]string
+}
+
+func (f *fakeDefaults) run(_ context.Context, args ...string) (string, error) {
+	f.calls = append(f.calls, strings.Join(args, " "))
+	k := args[1] + " " + args[2]
+	switch args[0] {
+	case "write":
+		f.values[k] = args[4]
+		f.types[k] = map[string]string{"-bool": "boolean", "-int": "integer", "-float": "float", "-string": "string"}[args[3]]
+		return "", nil
+	case "read-type":
+		if t, ok := f.types[k]; ok {
+			return "Type is " + t + "\n", nil
+		}
+	case "read":
+		if v, ok := f.values[k]; ok {
+			if v == "true" {
+				v = "1"
+			}
+			return v + "\n", nil
+		}
+	}
+	return "", errors.New("does not exist")
+}
+
+func TestDefaultsReadsAndWrites(t *testing.T) {
+	f := &fakeDefaults{values: map[string]string{}, types: map[string]string{}}
+	res := handleDefaults(Request{Verb: defaultsVerb, Name: "com.apple.dock", Option: "autohide"}, f.run)
+	var got DefaultsValue
+	if err := json.Unmarshal(res.Body, &got); err != nil || !res.OK || res.State != "read" || got.Exists {
+		t.Fatalf("missing read: %#v %#v", res, got)
+	}
+	res = handleDefaults(Request{Verb: defaultsVerb, Name: "com.apple.dock", Option: "autohide", Target: "bool:true"}, f.run)
+	if err := json.Unmarshal(res.Body, &got); err != nil || !res.OK || res.State != "written" || !got.Exists || got.Type != "boolean" || got.Value != "1" {
+		t.Fatalf("write: %#v %#v", res, got)
+	}
+	if f.calls[1] != "write com.apple.dock autohide -bool true" {
+		t.Fatalf("calls: %q", f.calls)
+	}
+}
+
+func TestDefaultsRefusesMalformedRequests(t *testing.T) {
+	for _, req := range []Request{
+		{Name: "dock", Option: "autohide"},
+		{Name: "com.apple.dock; rm", Option: "autohide"},
+		{Name: "com.apple.dock", Option: ""},
+		{Name: "com.apple.dock", Option: "a\nb"},
+		{Name: "com.apple.dock", Option: "autohide", Target: "bool:yes"},
+		{Name: "com.apple.dock", Option: "autohide", Target: "data:00"},
+		{Name: "com.apple.dock", Option: "autohide", Target: "string:a\nb"},
+		{Name: "com.apple.dock", Option: "autohide", Target: "int:1.5"},
+		{Name: "com.apple.dock", Option: "autohide", Target: "nocolon"},
+		{Name: "com.apple.dock", Option: "autohide", PlanID: "plan-1"},
+	} {
+		req.Verb = defaultsVerb
+		f := &fakeDefaults{values: map[string]string{}, types: map[string]string{}}
+		res := handleDefaults(req, f.run)
+		if res.OK || res.Diagnostic != diag.DaemonUndeclared || len(f.calls) != 0 {
+			t.Fatalf("%#v: %#v %q", req, res, f.calls)
+		}
+	}
+	for _, d := range []string{"NSGlobalDomain", "-g", "com.apple.finder", "ai.true-line.agent-bot"} {
+		if id, msg := checkDefaults(Request{Name: d, Option: "Key"}); id != "" {
+			t.Fatalf("%s: %s", d, msg)
+		}
+	}
+}
+
+func TestDefaultsIsAKnownVerb(t *testing.T) {
+	if !knownVerb(defaultsVerb) {
+		t.Fatal("defaults is not a known verb")
+	}
+}

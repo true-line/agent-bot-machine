@@ -229,6 +229,8 @@ type Hooks struct {
 	Apply    func(planID, name, option, target, soul, harness, session string) string
 	Update   func(name, soul, harness, session string) (string, string)
 	Catalog  func(req Request) (string, string, string)
+	// Defaults reads or writes one macOS user default (defaults.go).
+	Defaults func(req Request) Response
 	// MembersPlans lists or fetches fixed saved plans from the prefix owner's store.
 	MembersPlans    func(option, id string) ([]byte, error)
 	ServiceRecovery func(Request) Response
@@ -292,6 +294,11 @@ func (h Hooks) reply(req Request) Response {
 			h.OnReceipt()
 		}
 		return Response{OK: true, State: "updated", Message: ids}
+	case defaultsVerb:
+		if h.Defaults == nil {
+			return refused(diag.DaemonUnimplemented, "defaults is only served on macOS")
+		}
+		return h.Defaults(req)
 	case "catalog":
 		if h.Catalog == nil {
 			return refused(diag.DaemonUnimplemented, "catalog is not served yet")
