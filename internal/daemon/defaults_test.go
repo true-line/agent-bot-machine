@@ -87,3 +87,30 @@ func TestDefaultsIsAKnownVerb(t *testing.T) {
 		t.Fatal("defaults is not a known verb")
 	}
 }
+
+func TestDefaultsReportsAnUnconfirmedWrite(t *testing.T) {
+	f := &fakeDefaults{values: map[string]string{}, types: map[string]string{}}
+	failRead := func(ctx context.Context, args ...string) (string, error) {
+		if args[0] == "read" {
+			return "", errors.New("read failed")
+		}
+		return f.run(ctx, args...)
+	}
+	res := handleDefaults(Request{Verb: defaultsVerb, Name: "com.apple.dock", Option: "autohide", Target: "bool:true"}, failRead)
+	var got DefaultsValue
+	if err := json.Unmarshal(res.Body, &got); err != nil || !res.OK || res.State != "unconfirmed" || got.Exists {
+		t.Fatalf("unconfirmed write: %#v %#v", res, got)
+	}
+	res = handleDefaults(Request{Verb: defaultsVerb, Name: "com.apple.dock", Option: "autohide"}, failRead)
+	if res.OK {
+		t.Fatalf("a failed read of an existing key must be refused: %#v", res)
+	}
+}
+
+func TestDefaultsKeepsAnEmptyString(t *testing.T) {
+	f := &fakeDefaults{values: map[string]string{}, types: map[string]string{}}
+	res := handleDefaults(Request{Verb: defaultsVerb, Name: "com.example.app", Option: "title", Target: "string:"}, f.run)
+	if res.State != "written" || !strings.Contains(string(res.Body), `"value":""`) {
+		t.Fatalf("empty string: %#v %s", res, res.Body)
+	}
+}

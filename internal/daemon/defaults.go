@@ -33,7 +33,7 @@ type DefaultsValue struct {
 	Key    string `json:"key"`
 	Exists bool   `json:"exists"`
 	Type   string `json:"type,omitempty"`
-	Value  string `json:"value,omitempty"`
+	Value  string `json:"value"`
 }
 
 // defaultsWrite parses a write target. ok is false for a read.
@@ -102,11 +102,23 @@ func handleDefaults(req Request, run defaultsRunner) Response {
 		state = "written"
 	}
 	got := DefaultsValue{Domain: req.Name, Key: req.Option}
-	if out, err := run(ctx, "read-type", req.Name, req.Option); err == nil {
+	out, err := run(ctx, "read-type", req.Name, req.Option)
+	if err == nil {
 		got.Exists = true
 		got.Type = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(out), "Type is "))
-		if v, err := run(ctx, "read", req.Name, req.Option); err == nil {
+		var v string
+		if v, err = run(ctx, "read", req.Name, req.Option); err == nil {
 			got.Value = strings.TrimRight(v, "\n")
+		}
+	}
+	if err != nil && (state == "written" || got.Exists) {
+		if state == "written" {
+			// The write ran but its value could not be read back: never a
+			// confirmed save, and not a failure the caller may blindly retry.
+			got = DefaultsValue{Domain: req.Name, Key: req.Option}
+			state = "unconfirmed"
+		} else {
+			return refused(diag.DaemonPlanFailed, "defaults read failed")
 		}
 	}
 	body, err := json.Marshal(got)
