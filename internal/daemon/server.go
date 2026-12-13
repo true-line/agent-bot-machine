@@ -146,8 +146,11 @@ func handleConn(conn net.Conn, g *Gate, priv ed25519.PrivateKey, peer func(net.C
 			async = true
 			go func() {
 				defer conn.Close()
-				_ = conn.SetDeadline(started.Add(installTimeout))
+				// Queue time behind another install does not count
+				// against this one; the read side of the connection is
+				// already done.
 				installMu.Lock()
+				_ = conn.SetDeadline(time.Now().Add(installTimeout))
 				response := hooks.reply(req)
 				installMu.Unlock()
 				writeConnResponse(conn, priv, response, requestNonce)

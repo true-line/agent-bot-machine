@@ -88,3 +88,36 @@ func TestAdminApplyRefusals(t *testing.T) {
 		}
 	})
 }
+
+func TestAdminApplyRefusesOtherShapes(t *testing.T) {
+	t.Run("another HQ account", func(t *testing.T) {
+		w, p := adminWorld(t, nil)
+		p.HQAccount = "_other"
+		digest, _ := p.Digest()
+		raw, _ := json.Marshal(Saved{PlanID: applyID, PlanDigest: digest, Plan: p})
+		w.h.files[filepath.Join("/home/owner", "Library", "Application Support", "managed-machine", "members", "plans", applyID+".json")] = string(raw)
+		res := Command(w.deps).Run(on(target.DarwinARM64), []string{"apply", applyID, "--admin"})
+		if res.Diagnostic == nil || res.Diagnostic.ID != diag.MembersNotApproved || len(w.r.log) != 0 {
+			t.Fatalf("%+v %v", res.Diagnostic, w.r.log)
+		}
+	})
+	// Upgrade and harness plans have reconcile paths that run before the
+	// approval check; --admin must be refused before them.
+	t.Run("upgrade and harness plans refused first", func(t *testing.T) {
+		w, p := adminWorld(t, nil)
+		for name, saved := range map[string]Saved{
+			"upgrade": {PlanID: applyID, Plan: p, UpgradeFrom: &priorServicePlan{}},
+			"harness": {PlanID: applyID, Plan: p, HarnessLaunch: &HarnessPolicyRecord{Action: "install"}},
+		} {
+			if why := adminPlanShape(saved, PlatformDarwin); why == "" {
+				t.Fatalf("%s: shape accepted", name)
+			}
+			raw, _ := json.Marshal(saved)
+			w.h.files[filepath.Join("/home/owner", "Library", "Application Support", "managed-machine", "members", "plans", applyID+".json")] = string(raw)
+			res := Command(w.deps).Run(on(target.DarwinARM64), []string{"apply", applyID, "--admin"})
+			if res.Diagnostic == nil || res.Diagnostic.ID != diag.MembersNotApproved || !strings.Contains(res.Diagnostic.Message, "--admin") {
+				t.Fatalf("%s: %+v", name, res.Diagnostic)
+			}
+		}
+	})
+}

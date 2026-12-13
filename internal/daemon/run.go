@@ -286,11 +286,15 @@ func runService(ctx context.Context, root, requiredIdentity string) error {
 	}
 	stage2a, cooperativeRecovery := stage2aServiceHandlers(priv, dir, account)
 	return Serve(ctx, ln, gate, priv, peerCred, Hooks{
-		Status:       func() (string, []byte, error) { return statusBody(dir) },
-		Receipts:     func() ([]byte, error) { return receiptsBody(dir) },
-		Plan:         planner.Plan,
-		Apply:        planner.Apply,
-		Update:       planner.Update,
+		Status:   func() (string, []byte, error) { return statusBody(dir) },
+		Receipts: func() ([]byte, error) { return receiptsBody(dir) },
+		Plan:     planner.Plan,
+		Apply: func(planID, name, option, target, soul, harness, session string) string {
+			return planner.snapshot().Apply(planID, name, option, target, soul, harness, session)
+		},
+		Update: func(name, soul, harness, session string) (string, string) {
+			return planner.snapshot().Update(name, soul, harness, session)
+		},
 		Catalog:      func(req Request) (string, string, string) { return session.accept(dir, req) },
 		HQDevice:     func(req Request) Response { return requestHQDevice(ctx, root, priv, req, time.Now, runDeviceKeyd) },
 		Stage2a:      stage2a,

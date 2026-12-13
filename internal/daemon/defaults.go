@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -87,11 +86,6 @@ func checkDefaults(req Request) (string, string) {
 }
 
 type defaultsRunner func(ctx context.Context, args ...string) (string, error)
-
-func runDefaults(ctx context.Context, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "/usr/bin/defaults", args...).Output()
-	return string(out), err
-}
 
 // handleDefaults reads, or writes and then reads back, one default.
 func handleDefaults(req Request, run defaultsRunner) Response {

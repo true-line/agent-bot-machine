@@ -125,6 +125,13 @@ func runApply(deps Deps, ctx cli.Context, args []string) cli.Result {
 	if saved.QualificationRun != nil || saved.Plan.Purpose == HarnessQualificationPurpose {
 		return failure(diag.MembersNotApproved, "qualification review plans are non-applicable and cannot install or launch a harness")
 	}
+	if admin {
+		// Before the upgrade and harness reconcile paths below, which can
+		// finish a plan without reaching the approval check.
+		if why := adminPlanShape(saved, platform); why != "" {
+			return failure(diag.MembersNotApproved, "plan %s is not approved: %s", planID, why)
+		}
+	}
 
 	if saved.isHarnessLaunchPlan() {
 		if platform != PlatformDarwin || saved.HarnessLaunch == nil || saved.HQService != nil || saved.UpgradeFrom != nil {

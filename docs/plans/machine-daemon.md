@@ -144,7 +144,19 @@ flowchart LR
 - `plan software <catalog-name> [--option <declared>] --<declared target>` and
   `plan config`.
 - `apply <plan-id>`: only a saved plan ID (ADR-0012).
-- `update`: re-run the declared flavor.
+- `update`: re-run the declared flavor. `apply` and `update` run off the
+  accept loop, one at a time, and get 30 minutes each from when they start
+  running, so a Homebrew install keeps its reply. Each runs against one
+  catalog snapshot; a catalog delivered meanwhile applies to the next one.
+  `TryRPC` waits up to an hour for these two verbs.
+- `defaults` (macOS only): read, or write and read back, one user default
+  for the prefix owner, for HQ's settings page. `name` is the domain
+  (`NSGlobalDomain`, `-g` or a reverse-DNS name), `option` is the key and
+  `target` is empty to read or `<bool|int|float|string>:<value>` to write.
+  Every field is signed; anything else is refused. Machine runs
+  `/usr/bin/defaults` through `internal/macdefaults`, outside the daemon
+  package's audited process boundaries. Off macOS the verb is refused as
+  unimplemented.
 - `catalog`: accept a signed catalog envelope from the paired agent-daemon.
 - Paired HQ device operations use the administrative
   [keyd device provider](../../keyd/README.md#managed-device-custody-on-macos).

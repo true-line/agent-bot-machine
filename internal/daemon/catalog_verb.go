@@ -9,18 +9,24 @@ import (
 	"io"
 	"path/filepath"
 	"strconv"
+	"sync"
 
 	"github.com/qwts/managed-machine/internal/diag"
 )
 
 // catalogSession is the catalog accepted from the paired agent-daemon.
 // It lives in this process only. A null envelope does not clear it.
+// Installs run off the accept loop, so reads and deliveries can overlap;
+// mu guards both fields.
 type catalogSession struct {
+	mu   sync.RWMutex
 	cat  Catalog
 	last map[string]int64
 }
 
 func (s *catalogSession) current() Catalog {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.cat
 }
 
@@ -40,6 +46,8 @@ func (s *catalogSession) accept(dir string, req Request) (string, string, string
 	if req.Floor != nil {
 		floor = *req.Floor
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	last := int64(0)
 	if s.last != nil {
 		last = s.last[req.CatalogKey.KeyID]
