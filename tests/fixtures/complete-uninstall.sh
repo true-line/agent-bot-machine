@@ -1,0 +1,112 @@
+#!/bin/bash
+# Disposable runner only. Install Machine with its LaunchDaemon, the HQ
+# account and secrets, remove everything, and compare the Mac with how it was
+# before. Runs twice, because a removal must also allow a clean reinstall.
+set -euo pipefail
+[[ "$#" == 1 && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${MM_KEYD_CUSTODY_TEST:-}" == 1 && "$(id -u)" != 0 ]] || exit 1
+source_tap=$1
+prefix=/opt/homebrew
+brew=$prefix/bin/brew
+mm=$prefix/bin/managed-machine
+tap=true-line/agent-bot-machine
+label=dev.qwts.agent-machine
+hq=ai.true-line.agent-bot-hq-core
+hq_code='/Library/Application Support/agent-bot-hq'
+work="$(mktemp -d)"
+trap 'sudo launchctl print system/$label 2>/dev/null | head -40 || true; rm -rf "$work"' EXIT
+step() { echo "--- $*"; }
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+# Everything a removal must put back: files in the places Machine and HQ
+# write, accounts, groups, launchd jobs, keychains and keychain items.
+snapshot() {
+    {
+        sudo find /Library /usr/local /private/etc /private/tmp /private/var /Users/Shared "$HOME" "$prefix" \
+            \( -path "$HOME/work" -o -path "$work" -o -path /private/var/folders -o -path /private/var/db/uuidtext \
+               -o -path /private/var/db/diagnostics -o -path "$HOME/go" -o -path "$HOME/Library/Caches/go-build" \
+               -o -path "$prefix/Library" \) -prune -o -print 2>/dev/null
+        find "$prefix/Library/Taps" -maxdepth 2
+        sudo find /private/var/folders -maxdepth 2
+        dscl . -list /Users | sed 's/^/user /'
+        dscl . -list /Groups | sed 's/^/group /'
+        sudo launchctl list | awk '{print "system job " $3}'
+        launchctl list | awk '{print "user job " $3}'
+        security list-keychains -d user | sed 's/^ */keychain /'
+        security default-keychain -d user | sed 's/^ */default keychain /'
+        security dump-keychain "$(security default-keychain -d user | tr -d ' "')" | grep '"svce"' | sort -u | sed 's/^ */item /' || true
+    } | sort -u > "$1"
+}
+compare() {
+    comm -13 "$work/before" "$1" > "$work/new"
+    # Anything that names Machine, HQ or keyd is ours.
+    if grep -Ei 'agent-?bot|agent-machine|managed-machine|true-line|keyd' "$work/new" > "$work/left"; then
+        cat "$work/left"; fail 'the removal left something behind'
+    fi
+    comm -23 "$work/before" "$1" | grep -Ev '^(/private/(var|tmp)|/Users/[^/]*/Library/(Caches|Logs)|(system|user) job )' > "$work/lost" || true
+    echo "other new paths, for review:"; grep -Ev '^((system|user) job )' "$work/new" | head -60 || true
+    if [[ -s "$work/lost" ]]; then head -40 "$work/lost"; fail 'the removal took something that was there before'; fi
+}
+wait_for() {
+    local i
+    for ((i=0;i<200;i++)); do if "$@" >/dev/null 2>&1; then return 0; fi; sleep 0.1; done
+    fail "timed out waiting for: $*"
+}
+running() { sudo launchctl print "system/$label" > "$work/job" && grep -q 'state = running' "$work/job"; }
+install_all() {
+    "$brew" install --formula "$tap/managed-machine"
+    "$mm" daemon install
+    sudo "$mm" system-daemon install
+    wait_for running
+    wait_for test -S "$prefix/var/agent-machine/daemon.sock"
+    plan="$("$mm" members plan --json | jq -r '.. | .plan_id? // empty' | head -1)"
+    sudo "$mm" members apply "$plan" --admin --json
+    printf 'file secret' | "$mm" secret put ci-file --store file
+    printf 'keychain secret' | "$mm" secret put ci-keychain --store keychain
+    # Stands in for "agent-bot-hq service install": same paths and account.
+    sudo mkdir -p "$hq_code/core"
+    sudo tee "/Library/LaunchDaemons/$hq.plist" >/dev/null <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>$hq</string>
+<key>UserName</key><string>_agent-bot-hq</string>
+<key>ProgramArguments</key><array><string>/bin/sleep</string><string>100000</string></array>
+<key>RunAtLoad</key><true/>
+</dict></plist>
+PLIST
+    sudo launchctl bootstrap system "/Library/LaunchDaemons/$hq.plist"
+    sudo -u _agent-bot-hq defaults read -g AppleLocale >/dev/null 2>&1 || true
+}
+
+rm -rf "$HOME/Library/Caches/Homebrew/downloads/"*managed-machine* "$HOME/Library/Caches/Homebrew/managed-machine--"*
+snapshot "$work/before"
+for round in first second; do
+    step "$round round: install"
+    "$brew" tap "$tap" "file://$source_tap"
+    install_all
+
+    step 'the wrong answer changes nothing'
+    if echo no | "$mm" uninstall --all 2> "$work/warning"; then fail 'removed without agreement'; fi
+    cat "$work/warning"
+    grep -q 'ci-file (file)' "$work/warning" || fail 'the warning does not name the file secret'
+    grep -q 'ci-keychain (keychain)' "$work/warning" || fail 'the warning does not name the keychain secret'
+    sudo launchctl print "system/$label" >/dev/null || fail 'the service stopped without agreement'
+
+    step "$round round: remove everything"
+    echo remove | "$mm" uninstall --all --json
+    snapshot "$work/after"
+    compare "$work/after"
+done
+
+step 'a plain brew uninstall stops the service, and a reinstall can finish the removal'
+"$brew" tap "$tap" "file://$source_tap"
+install_all
+pid="$(sudo launchctl print "system/$label" | awk '/^\tpid = /{print $3}')"
+"$brew" uninstall managed-machine
+for ((i=0;i<90;i++)); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+if kill -0 "$pid" 2>/dev/null; then fail 'Machine kept running after brew uninstall'; fi
+"$brew" install --formula "$tap/managed-machine"
+"$mm" uninstall --all --yes
+snapshot "$work/after"
+compare "$work/after"
+echo 'PASS: complete removal left nothing of Machine or HQ, twice, and after a plain brew uninstall'
