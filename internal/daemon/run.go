@@ -272,6 +272,7 @@ func runService(ctx context.Context, root, requiredIdentity string) error {
 		account = current.Username
 	}
 	session := &catalogSession{cat: catalog}
+	var why failure
 	planner := Planner{
 		current:  session.current,
 		StateDir: dir,
@@ -279,9 +280,9 @@ func runService(ctx context.Context, root, requiredIdentity string) error {
 		Exec: func(item Item, option, target string) error {
 			impl, err := runProvider(root, item)
 			if err != nil {
-				return err
+				return why.set(err)
 			}
-			return applyWithProvider(ctx, item, option, target, dir, impl)
+			return why.set(applyWithProvider(ctx, item, option, target, dir, impl))
 		},
 	}
 	stage2a, cooperativeRecovery := stage2aServiceHandlers(priv, dir, account)
@@ -289,7 +290,9 @@ func runService(ctx context.Context, root, requiredIdentity string) error {
 		Status:   func() (string, []byte, error) { return statusBody(dir) },
 		Receipts: func() ([]byte, error) { return receiptsBody(dir) },
 		Plan:     planner.Plan,
+		Reason:   why.take,
 		Apply: func(planID, name, option, target, soul, harness, session string) string {
+			why.take() // a refusal before the provider runs has no reason yet
 			return planner.snapshot().Apply(planID, name, option, target, soul, harness, session)
 		},
 		Update: func(name, soul, harness, session string) (string, string) {
@@ -299,6 +302,7 @@ func runService(ctx context.Context, root, requiredIdentity string) error {
 		HQDevice:     func(req Request) Response { return requestHQDevice(ctx, root, priv, req, time.Now, runDeviceKeyd) },
 		Stage2a:      stage2a,
 		Defaults:     defaultsHook(),
+		Packages:     packagesHook(ctx, root),
 		MembersPlans: func(option, id string) ([]byte, error) { return readMembersPlans(root, option, id) },
 		ServiceRecovery: func(req Request) Response {
 			return recoverHQService(dir, priv.Public().(ed25519.PublicKey), req, time.Now, func(id, digest string, uid int) (string, error) {

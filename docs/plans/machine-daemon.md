@@ -159,6 +159,18 @@ flowchart LR
   `/usr/bin/defaults` through `internal/macdefaults`, outside the daemon
   package's audited process boundaries. Off macOS the verb is refused as
   unimplemented.
+- `packages`: the installed Homebrew formulae and casks, for the packages
+  page of HQ's local UI. `option` is `list`, or `refresh` to run `brew update`
+  first so new versions show; nothing else is accepted. It installs and
+  upgrades nothing. It runs off the accept loop, and a refresh waits for a
+  running install. The reply line may be up to 1 MiB. Each package says
+  whether Machine can upgrade it (`upgradable`): an outdated, unpinned
+  formula from `homebrew/core`.
+- Upgrading one formula uses `plan` and `apply` with a catalog row that
+  declares the option `upgrade`. It keeps the saved plan and the receipt of an
+  install, plans nothing when the formula is already current, and is refused
+  for a formula that is missing, pinned or from another tap. A refused `apply`
+  says why the package manager stopped, in one line of at most 300 characters.
 - `catalog`: accept a signed catalog envelope from the paired agent-daemon.
 - Paired HQ device operations use the administrative
   [keyd device provider](../../keyd/README.md#managed-device-custody-on-macos).

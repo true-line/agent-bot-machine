@@ -156,6 +156,20 @@ func handleConn(conn net.Conn, g *Gate, priv ed25519.PrivateKey, peer func(net.C
 				writeConnResponse(conn, priv, response, requestNonce)
 			}()
 			return
+		} else if req.Verb == packagesVerb {
+			// brew takes seconds to describe what is installed, and a
+			// refresh downloads its index, so this also runs off the loop.
+			async = true
+			go func() {
+				defer conn.Close()
+				if req.Option == packagesRefresh {
+					installMu.Lock()
+					defer installMu.Unlock()
+				}
+				_ = conn.SetDeadline(time.Now().Add(packagesTimeout + 10*time.Second))
+				writeConnResponseMax(conn, priv, hooks.reply(req), requestNonce, maxPackagesReply)
+			}()
+			return
 		} else {
 			if req.Verb == stage2aCooperativeRecoveryVerb || req.Verb == upgradeVerb ||
 				req.Verb == recoveryVerb {
@@ -192,6 +206,10 @@ func writeStage2aDirectReceipt(conn net.Conn, res Response) {
 }
 
 func writeConnResponse(conn net.Conn, priv ed25519.PrivateKey, res Response, requestNonce string) {
+	writeConnResponseMax(conn, priv, res, requestNonce, maxMessage)
+}
+
+func writeConnResponseMax(conn net.Conn, priv ed25519.PrivateKey, res Response, requestNonce string, limit int) {
 	res.RequestNonce = requestNonce
 	res.Timestamp = time.Now().Unix()
 	nonce, nerr := newNonce()
@@ -201,7 +219,7 @@ func writeConnResponse(conn net.Conn, priv ed25519.PrivateKey, res Response, req
 	if priv != nil {
 		signResponse(priv, &res)
 	}
-	body, merr := formatLine(res)
+	body, merr := formatLineMax(res, limit)
 	if merr == nil {
 		_, _ = conn.Write(body)
 	}
@@ -234,6 +252,10 @@ type Hooks struct {
 	Catalog  func(req Request) (string, string, string)
 	// Defaults reads or writes one macOS user default (defaults.go).
 	Defaults func(req Request) Response
+	// Packages lists installed Homebrew packages (packages.go).
+	Packages func(req Request) Response
+	// Reason returns and clears why the apply that just ran failed.
+	Reason func() string
 	// MembersPlans lists or fetches fixed saved plans from the prefix owner's store.
 	MembersPlans    func(option, id string) ([]byte, error)
 	ServiceRecovery func(Request) Response
@@ -279,7 +301,13 @@ func (h Hooks) reply(req Request) Response {
 			return refused(diag.DaemonUnimplemented, "apply is not served yet")
 		}
 		if diagID := h.Apply(req.PlanID, req.Name, req.Option, req.Target, req.Soul, req.Harness, req.SessionID); diagID != "" {
-			return refused(diagID, "saved plan was not applied")
+			msg := "saved plan was not applied"
+			if h.Reason != nil {
+				if why := h.Reason(); why != "" {
+					msg += ": " + why
+				}
+			}
+			return refused(diagID, msg)
 		}
 		if h.OnReceipt != nil {
 			h.OnReceipt()
@@ -302,6 +330,11 @@ func (h Hooks) reply(req Request) Response {
 			return refused(diag.DaemonUnimplemented, "defaults is only served on macOS")
 		}
 		return h.Defaults(req)
+	case packagesVerb:
+		if h.Packages == nil {
+			return refused(diag.DaemonUnimplemented, "packages is not served yet")
+		}
+		return h.Packages(req)
 	case "catalog":
 		if h.Catalog == nil {
 			return refused(diag.DaemonUnimplemented, "catalog is not served yet")
