@@ -42,7 +42,8 @@ compare() {
     if grep -Ei 'agent-?bot|agent-machine|managed-machine|true-line|keyd' "$work/new" > "$work/left"; then
         cat "$work/left"; fail 'the removal left something behind'
     fi
-    comm -23 "$work/before" "$1" | grep -Ev '^(/private/(var|tmp)|/Users/[^/]*/Library/(Caches|Logs)|(system|user) job )' > "$work/lost" || true
+    # macOS's own apps rewrite their caches and containers at any time.
+    comm -23 "$work/before" "$1" | grep -Ev '^(/private/(var|tmp|etc/cups/certs)|/Users/[^/]*/Library/(Caches|Logs|.*com\.apple\.)|(system|user) job )' > "$work/lost" || true
     echo "other new paths, for review:"; grep -Ev '^((system|user) job )' "$work/new" | head -60 || true
     if [[ -s "$work/lost" ]]; then head -40 "$work/lost"; fail 'the removal took something that was there before'; fi
 }
