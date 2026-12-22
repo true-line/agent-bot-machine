@@ -135,7 +135,8 @@ func homebrewTraces(home, prefix string) []string {
 	for _, name := range []string{"managed-machine", "agent-bot-machine", hqFormula} {
 		out = append(out,
 			filepath.Join(cache, name+"--*"),
-			filepath.Join(cache, "downloads", "*--"+name+"[-_.]*"),
+			// One of + , - . _ next: a class may not start with "-".
+			filepath.Join(cache, "downloads", "*--"+name+"[+-._]*"),
 			filepath.Join(home, "Library", "Logs", "Homebrew", name),
 			filepath.Join(prefix, "var", "homebrew", "locks", name+"*.lock"))
 	}

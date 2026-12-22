@@ -1,6 +1,7 @@
 package purge
 
 import (
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -49,5 +50,29 @@ func TestWarningNamesEverySecret(t *testing.T) {
 	}
 	if w := (Inventory{}).Warning(); !strings.Contains(w, "no stored secrets") {
 		t.Fatal(w)
+	}
+}
+
+func TestHomebrewTracesMatchOnlyOurFiles(t *testing.T) {
+	cache := "/Users/a/Library/Caches/Homebrew"
+	for path, want := range map[string]bool{
+		cache + "/managed-machine--0.13.0.tar.gz":                true,
+		cache + "/downloads/0a1b--managed-machine-0.13.0.tar.gz": true,
+		cache + "/downloads/0a1b--agent-bot-hq_0.1.0.tar.gz":     true,
+		"/p/var/homebrew/locks/agent-bot-hq.formula.lock":        true,
+		cache + "/downloads/0a1b--managed-machinery.tar.gz":      false,
+		cache + "/hello--2.12.tar.gz":                            false,
+	} {
+		got := false
+		for _, pattern := range homebrewTraces("/Users/a", "/p") {
+			ok, err := filepath.Match(pattern, filepath.FromSlash(path))
+			if err != nil {
+				t.Fatalf("%s: %v", pattern, err)
+			}
+			got = got || ok
+		}
+		if got != want {
+			t.Errorf("%s: matched %v, want %v", path, got, want)
+		}
 	}
 }
