@@ -174,8 +174,9 @@ func (p *Provider) Plan(ctx context.Context, r Request) (*Resolution, error) {
 	if cask != "" {
 		return p.planCask(ctx, r)
 	}
-	for k := range r.Options {
-		if k != "formula" {
+	upgrade := r.Options["action"] == ActionUpgrade
+	for k, v := range r.Options {
+		if k != "formula" && !(k == "action" && v == ActionUpgrade) {
 			return nil, fmt.Errorf("%w: option %q is not valid for a formula recipe", ErrUnsupported, k)
 		}
 	}
@@ -208,6 +209,9 @@ func (p *Provider) Plan(ctx context.Context, r Request) (*Resolution, error) {
 		return nil, err
 	}
 	res := &Resolution{Package: formula, ProviderVersion: ver, Preconditions: pre}
+	if upgrade {
+		return p.planUpgrade(r, info, res)
+	}
 	if len(info.Installed) > 0 {
 		res.Installed, res.Version = true, info.Installed[len(info.Installed)-1].Version
 		return res, nil
@@ -215,12 +219,35 @@ func (p *Provider) Plan(ctx context.Context, r Request) (*Resolution, error) {
 	if info.Versions.Stable == "" {
 		return nil, fmt.Errorf("%w: formula %s has no stable version", ErrUnsupported, formula)
 	}
-	res.Version = info.Versions.Stable
-	if info.Revision > 0 {
-		res.Version = fmt.Sprintf("%s_%d", info.Versions.Stable, info.Revision)
-	}
+	res.Version = info.stable()
 	res.Operations = []plan.Operation{{ID: "1", Operation: "software:" + r.Software, Target: r.Target, Action: "create", Provider: Name,
 		Params: map[string]string{"formula": formula, "version": res.Version}}}
+	return res, nil
+}
+
+// ActionUpgrade is the "action" recipe option that upgrades a formula that
+// is already installed instead of installing a missing one.
+const ActionUpgrade = "upgrade"
+
+// planUpgrade plans one brew upgrade. A formula that is already current
+// plans no operation.
+func (p *Provider) planUpgrade(r Request, info *formulaInfo, res *Resolution) (*Resolution, error) {
+	switch {
+	case len(info.Installed) == 0:
+		return nil, fmt.Errorf("%w: %s is not installed, so there is nothing to upgrade", ErrUnsupported, info.Name)
+	case info.Tap != CoreTap:
+		return nil, fmt.Errorf("%w: %s comes from %s; only %s formulae are upgraded", ErrUnsupported, info.Name, info.Tap, CoreTap)
+	case info.Pinned:
+		return nil, fmt.Errorf("%w: %s is pinned in Homebrew", ErrUnsupported, info.Name)
+	case !info.Outdated:
+		res.Installed, res.Version = true, info.Installed[len(info.Installed)-1].Version
+		return res, nil
+	case info.Versions.Stable == "":
+		return nil, fmt.Errorf("%w: formula %s has no stable version", ErrUnsupported, info.Name)
+	}
+	res.Version = info.stable()
+	res.Operations = []plan.Operation{{ID: "1", Operation: "software:" + r.Software, Target: r.Target, Action: ActionUpgrade, Provider: Name,
+		Params: map[string]string{"formula": info.Name, "version": res.Version}}}
 	return res, nil
 }
 
@@ -564,6 +591,18 @@ type formulaInfo struct {
 	Installed []struct {
 		Version string `json:"version"`
 	} `json:"installed"`
+	Tap      string `json:"tap"`
+	Outdated bool   `json:"outdated"`
+	Pinned   bool   `json:"pinned"`
+}
+
+// stable is the version an install or upgrade ends at, in the form brew
+// lists it once installed.
+func (i *formulaInfo) stable() string {
+	if i.Revision > 0 && i.Versions.Stable != "" {
+		return fmt.Sprintf("%s_%d", i.Versions.Stable, i.Revision)
+	}
+	return i.Versions.Stable
 }
 
 func (p *Provider) info(ctx context.Context, formula string) (*formulaInfo, error) {
@@ -653,10 +692,10 @@ func (p *Provider) Check(ctx context.Context, c plan.Precondition) (string, erro
 
 // Step returns the performer of one saved brew operation.
 func (p *Provider) Step(op plan.Operation) (execute.Step, error) {
-	if op.Provider != Name || op.Action != "create" {
+	if op.Provider != Name || (op.Action != "create" && op.Action != ActionUpgrade) {
 		return nil, fmt.Errorf("%w: operation %s", ErrUnsupported, op.ID)
 	}
-	if c := op.Params["cask"]; c != "" {
+	if c := op.Params["cask"]; c != "" && op.Action == "create" {
 		v, appdir := op.Params["version"], op.Params["appdir"]
 		if !formulaName.MatchString(c) || v == "" || appdir == "" || !isAbsPath(appdir) || len(op.Params) != 3 {
 			return nil, fmt.Errorf("%w: operation %s", ErrUnsupported, op.ID)
@@ -684,22 +723,27 @@ func (p *Provider) Step(op plan.Operation) (execute.Step, error) {
 	if !formulaName.MatchString(f) || v == "" || len(op.Params) != 2 {
 		return nil, fmt.Errorf("%w: operation %s", ErrUnsupported, op.ID)
 	}
-	return &step{p: p, formula: f, version: v}, nil
+	verb := "install"
+	if op.Action == ActionUpgrade {
+		verb = "upgrade"
+	}
+	return &step{p: p, verb: verb, formula: f, version: v}, nil
 }
 
 type step struct {
-	p                *Provider
-	formula, version string
+	p *Provider
+	// verb is the brew command: install or upgrade.
+	verb, formula, version string
 }
 
 func (s *step) Apply(ctx context.Context) (execute.Evidence, error) {
-	r, err := s.p.run(ctx, "install", "--formula", s.formula)
+	r, err := s.p.run(ctx, s.verb, "--formula", s.formula)
 	if err != nil {
 		return nil, err
 	}
-	ev := execute.Evidence{"command": "brew install --formula " + s.formula, "exit": r.Exit}
+	ev := execute.Evidence{"command": "brew " + s.verb + " --formula " + s.formula, "exit": r.Exit}
 	if r.Exit != 0 {
-		return ev, fmt.Errorf("brew install exited %d: %s", r.Exit, firstLine(r.Stderr, r.Stdout))
+		return ev, fmt.Errorf("brew %s exited %d: %s", s.verb, r.Exit, errorLine(r.Stderr, r.Stdout))
 	}
 	return ev, nil
 }
@@ -714,7 +758,7 @@ func (s *step) Verify(ctx context.Context) (execute.Evidence, error) {
 	fields := strings.Fields(string(r.Stdout))
 	ev := execute.Evidence{"command": "brew list --versions --formula " + s.formula, "exit": r.Exit, "installed": strings.Join(fields[min(1, len(fields)):], " ")}
 	if r.Exit != 0 || len(fields) < 2 || fields[0] != s.formula {
-		return ev, fmt.Errorf("%s is not installed after brew install", s.formula)
+		return ev, fmt.Errorf("%s is not installed after brew %s", s.formula, s.verb)
 	}
 	for _, v := range fields[1:] {
 		if v == s.version {
