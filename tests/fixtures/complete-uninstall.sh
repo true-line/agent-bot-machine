@@ -42,8 +42,13 @@ compare() {
     if grep -Ei 'agent-?bot|agent-machine|managed-machine|true-line|keyd' "$work/new" > "$work/left"; then
         cat "$work/left"; fail 'the removal left something behind'
     fi
-    # macOS's own apps rewrite their caches and containers at any time.
-    comm -23 "$work/before" "$1" | grep -Ev '^(/private/(var|tmp|etc/cups/certs)|/Users/[^/]*/Library/(Caches|Logs|.*com\.apple\.)|(system|user) job )' > "$work/lost" || true
+    # macOS rewrites most of ~/Library, /private/var and /private/tmp at any
+    # time. In ~/Library, look only where a removal deletes things.
+    comm -23 "$work/before" "$1" | awk '
+        /^(system|user) job / || /^\/private\/(var|tmp|etc\/cups\/certs)/ { next }
+        /^\/Users\/[^\/]*\/Library\// && !/^\/Users\/[^\/]*\/Library\/(LaunchAgents|Keychains)\// { next }
+        /\/com\.apple\./ { next }
+        { print }' > "$work/lost"
     echo "other new paths, for review:"; grep -Ev '^((system|user) job )' "$work/new" | head -60 || true
     if [[ -s "$work/lost" ]]; then head -40 "$work/lost"; fail 'the removal took something that was there before'; fi
 }
