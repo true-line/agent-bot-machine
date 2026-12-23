@@ -107,6 +107,15 @@ func TestDefaultsReportsAnUnconfirmedWrite(t *testing.T) {
 	}
 }
 
+func TestDefaultsNeverReportsAFailedReadAsUnset(t *testing.T) {
+	res := handleDefaults(Request{Verb: defaultsVerb, Name: "com.apple.dock", Option: "autohide"}, func(context.Context, ...string) (string, error) {
+		return "", context.DeadlineExceeded
+	})
+	if res.OK || res.Diagnostic != diag.DaemonPlanFailed {
+		t.Fatalf("failed read: %#v", res)
+	}
+}
+
 func TestDefaultsKeepsAnEmptyString(t *testing.T) {
 	f := &fakeDefaults{values: map[string]string{}, types: map[string]string{}}
 	res := handleDefaults(Request{Verb: defaultsVerb, Name: "com.example.app", Option: "title", Target: "string:"}, f.run)

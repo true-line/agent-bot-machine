@@ -252,6 +252,8 @@ type Hooks struct {
 	Catalog  func(req Request) (string, string, string)
 	// Defaults reads or writes one macOS user default (defaults.go).
 	Defaults func(req Request) Response
+	// Relaunch restarts the Dock or Finder (relaunch.go).
+	Relaunch func(req Request) Response
 	// Packages lists installed Homebrew packages (packages.go).
 	Packages func(req Request) Response
 	// Reason returns and clears why the apply that just ran failed.
@@ -330,6 +332,11 @@ func (h Hooks) reply(req Request) Response {
 			return refused(diag.DaemonUnimplemented, "defaults is only served on macOS")
 		}
 		return h.Defaults(req)
+	case relaunchVerb:
+		if h.Relaunch == nil {
+			return refused(diag.DaemonUnimplemented, "relaunch is only served on macOS")
+		}
+		return h.Relaunch(req)
 	case packagesVerb:
 		if h.Packages == nil {
 			return refused(diag.DaemonUnimplemented, "packages is not served yet")
