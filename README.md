@@ -25,6 +25,18 @@ exact Machine challenge. Fresh approvals await a compatible unbundled
 owner-presence provider. Existing pairings continue to use their saved pins.
 See [owner approval for a new HQ pairing](docs/plans/macos-signing.md#owner-approval-for-a-new-hq-pairing).
 
+### Add Agent-Bot HQ (pilot)
+
+HQ gives this Mac a local web UI and asks Machine to install and update packages. It needs Machine v0.12.8 or later. After the installer above, run these as the administrator who owns Homebrew:
+
+```sh
+brew install true-line/agent-bot-machine/agent-bot-hq
+agent-bot-hq setup
+agent-bot-hq ui
+```
+
+`setup` starts both services and pairs them. It asks for your password, because root owns the LaunchDaemons and HQ's service account. `ui` opens the web UI with a one-time sign-in link.
+
 ### Delivery channels
 
 | Platform | Install method |
