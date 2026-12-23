@@ -34,6 +34,28 @@ attributes:
     "svce"<blob>="agent-bot.keyd"
 `
 
+func TestCrashReportsMatchOnlyMachinePrograms(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/Users/a/Library/Logs/DiagnosticReports/agent-bot-keyd-2026-12-23-193415.ips":               true,
+		"/Users/a/Library/Logs/DiagnosticReports/managed-machine-2026-12-23-193415.ips":              true,
+		"/Users/a/Library/Application Support/CrashReporter/agent-bot-keyd_6E3C84AB-C412-580A.plist": true,
+		"/Users/a/Library/Logs/DiagnosticReports/node-2026-12-23-193415.ips":                         false,
+		"/Users/a/Library/Application Support/CrashReporter/node_6E3C84AB-C412-580A.plist":           false,
+	} {
+		got := false
+		for _, pattern := range crashReports("/Users/a") {
+			ok, err := filepath.Match(pattern, filepath.FromSlash(path))
+			if err != nil {
+				t.Fatalf("%s: %v", pattern, err)
+			}
+			got = got || ok
+		}
+		if got != want {
+			t.Errorf("%s: matched %v, want %v", path, got, want)
+		}
+	}
+}
+
 func TestKeydItemsSelectsOnlyKeydGenericPasswords(t *testing.T) {
 	want := []keychainItem{{"agent-bot.keyd", "presence-key"}, {"agent-bot.keyd.app", "github-app/x"}}
 	if got := keydItems(keychainItems(dump)); !reflect.DeepEqual(got, want) {

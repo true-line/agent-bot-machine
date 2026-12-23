@@ -299,6 +299,7 @@ func untrustTap(prefix string, env []string) error {
 
 // Finish drops the tap both formulas came from, and what Homebrew itself
 // keeps of an uninstalled formula: its download, its logs and its lock.
+// It also removes crash reports, now that nothing is left to crash.
 func Finish(home, prefix string, env []string) error {
 	if err := untrustTap(prefix, env); err != nil {
 		return err
@@ -306,7 +307,7 @@ func Finish(home, prefix string, env []string) error {
 	if err := runBrew(prefix, env, "untap", brew.MachineTap); err != nil {
 		return err
 	}
-	for _, pattern := range homebrewTraces(home, prefix) {
+	for _, pattern := range append(homebrewTraces(home, prefix), crashReports(home)...) {
 		paths, err := filepath.Glob(pattern)
 		if err != nil {
 			return err
