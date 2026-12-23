@@ -61,7 +61,7 @@ wait_for() {
 running() { sudo launchctl print "system/$label" > "$work/job" && grep -q 'state = running' "$work/job"; }
 # install.sh trusts the tap by its public URL where Homebrew asks for that.
 if "$brew" commands --quiet | grep -qx trust; then has_trust=true; else has_trust=false; fi
-trusted() { grep -rl true-line/agent-bot-machine "$HOME/.homebrew" "${XDG_CONFIG_HOME:-$HOME/.config}/homebrew" 2>/dev/null; }
+trusted() { { grep -rl true-line/agent-bot-machine "$HOME/.homebrew" "${XDG_CONFIG_HOME:-$HOME/.config}/homebrew" 2>/dev/null || true; } | grep .; }
 install_all() {
     if [[ "$has_trust" == true ]]; then
         "$brew" trust https://github.com/true-line/agent-bot-machine.git
