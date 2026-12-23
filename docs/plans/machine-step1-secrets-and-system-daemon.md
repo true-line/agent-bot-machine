@@ -41,6 +41,13 @@ command and Machine running as a per-user LaunchAgent.
   link so upgrades keep working. keyd stays a per-user LaunchAgent. While the
   LaunchDaemon exists, `daemon install|start|stop|uninstall` refuse and
   `daemon status` reports `scope=system`.
+- `managed-machine uninstall --all` (`internal/purge`) removes everything
+  Machine and the pilot HQ leave on the Mac outside software installed on
+  request. It names the secrets it destroys and asks first, runs its root step
+  as `sudo managed-machine system-daemon purge`, and removes the Machine
+  formula last so a failed run can be repeated. After a plain
+  `brew uninstall`, the LaunchDaemon's `KeepAlive` path condition and the
+  service's own check stop Machine within about a minute.
 - The user-account `managed-machine` CLI is the shim: it reaches the daemon
   over the existing signed local socket.
 
@@ -52,6 +59,10 @@ command and Machine running as a per-user LaunchAgent.
   system/dev.qwts.agent-machine` shows the job running as the prefix owner,
   it survives logout and reboot, and `managed-machine daemon status` reports
   `scope=system` and `channel=signed`.
+- `tests/fixtures/complete-uninstall.sh` compares a macOS runner before
+  installation and after `uninstall --all`: twice in a row, and after a plain
+  `brew uninstall`. No path, account, launchd job, keychain or keychain item
+  of Machine or HQ remains.
 
 ## Replay
 

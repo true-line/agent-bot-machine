@@ -86,6 +86,18 @@ Bare `managed-machine status [--json|--human]` is served by the portable Go core
 
 ## Uninstall on macOS
 
+To remove Machine and HQ completely, open a login Terminal as the administrator who owns Homebrew and run:
+
+```sh
+managed-machine uninstall --all
+```
+
+It lists the stored secrets it will destroy and asks before it changes anything. Then it removes both services, HQ's code, the `_agent-bot-hq` account and its home, pairing, keys, secrets, receipts, state, both Homebrew packages and their tap. One step asks for your password, because root owns the LaunchDaemons, the account and the receipts. Packages Machine installed for you stay installed. If macOS refuses to delete the account, give your terminal Full Disk Access in System Settings, Privacy & Security, and run the command again.
+
+`brew uninstall` alone runs no code from the package, so it can only remove the package. Machine's service notices within about a minute and stops, and nothing is left running, but the LaunchDaemon file, the account, keys and secrets stay on disk. To clear those, install the package again and run `managed-machine uninstall --all`.
+
+The rest of this section covers removals that keep keys and receipts.
+
 Before removal, run `managed-machine uninstall --help` as an ordinary user and look for a line containing only `managed-machine uninstall`. If Machine installed a dedicated HQ service, also check that `managed-machine members --help` lists `members uninstall-hq --list`. The v0.12.4 release prints general help and exits successfully even when the requested uninstall command is unavailable. To use the receipt-based removal procedure below, upgrade to a release that lists the required commands and retain the existing receipts through that upgrade.
 
 Open a login Terminal as the administrator who owns Homebrew. If a harness launch grant is installed, retire it through the paired HQ before removing HQ or Machine. See the [launch rule review procedure](docs/plans/member-accounts.md#review-a-macos-harness-launch-rule). If Machine installed a dedicated HQ service, use its matching applied plan ID to remove that service first. The preview shows what will be removed. The list and preview work with HQ offline.

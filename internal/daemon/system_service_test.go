@@ -15,7 +15,7 @@ func TestSystemDaemonPlistRunsAsPrefixOwner(t *testing.T) {
 		"<key>UserName</key>\n\t<string>admin</string>",
 		"<string>/opt/homebrew/opt/managed-machine/bin/managed-machine</string>\n\t\t<string>daemon</string>\n\t\t<string>run</string>",
 		"<key>HOME</key>\n\t\t<string>/Users/admin</string>",
-		"<key>KeepAlive</key>\n\t<true/>",
+		"<key>PathState</key>\n\t\t<dict>\n\t\t\t<key>/opt/homebrew/opt/managed-machine/bin/managed-machine</key>\n\t\t\t<true/>",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("plist lacks %q:\n%s", want, body)
