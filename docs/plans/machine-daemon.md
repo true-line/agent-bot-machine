@@ -159,6 +159,11 @@ flowchart LR
   `/usr/bin/defaults` through `internal/macdefaults`, outside the daemon
   package's audited process boundaries. Off macOS the verb is refused as
   unimplemented.
+- `relaunch` (macOS only): restart the prefix owner's Dock or Finder, so a
+  changed default shows. `name` is `Dock` or `Finder`; anything else is
+  refused. Machine runs `/usr/bin/killall` through `internal/macdefaults`
+  and macOS starts the app again. The reply state is `relaunched`, or
+  `not-running` when that account has no such app open.
 - `packages`: the installed Homebrew formulae and casks, for the packages
   page of HQ's local UI. `option` is `list`, or `refresh` to run `brew update`
   first so new versions show; nothing else is accepted. It installs and

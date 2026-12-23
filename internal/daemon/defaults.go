@@ -111,7 +111,10 @@ func handleDefaults(req Request, run defaultsRunner) Response {
 			got.Value = strings.TrimRight(v, "\n")
 		}
 	}
-	if err != nil && (state == "written" || got.Exists) {
+	// Only defaults' own "does not exist" means the default is not set. Any
+	// other failed read is refused, so HQ never shows a guess.
+	missing := err != nil && !got.Exists && strings.Contains(err.Error(), "does not exist")
+	if err != nil && (state == "written" || !missing) {
 		if state == "written" {
 			// The write ran but its value could not be read back: never a
 			// confirmed save, and not a failure the caller may blindly retry.
