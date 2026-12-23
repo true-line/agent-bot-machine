@@ -333,6 +333,7 @@ func runService(ctx context.Context, root, requiredIdentity string) error {
 		HQDevice:     func(req Request) Response { return requestHQDevice(ctx, root, priv, req, time.Now, runDeviceKeyd) },
 		Stage2a:      stage2a,
 		Defaults:     defaultsHook(),
+		Relaunch:     relaunchHook(),
 		Packages:     packagesHook(ctx, root),
 		MembersPlans: func(option, id string) ([]byte, error) { return readMembersPlans(root, option, id) },
 		ServiceRecovery: func(req Request) Response {
