@@ -85,7 +85,8 @@ func installSystemDaemon(ctx cli.Context) (string, error) {
 	if err := launchctl("bootstrap", "system", SystemDaemonPath); err != nil {
 		return "", fmt.Errorf("launchctl bootstrap system: %w", err)
 	}
-	if err := launchctl("kickstart", "-k", "system/"+darwinServiceLabel); err != nil {
+	// The load started it; -k would kill that new process.
+	if err := launchctl("kickstart", "system/"+darwinServiceLabel); err != nil {
 		return "", fmt.Errorf("launchctl kickstart: %w", err)
 	}
 	return "running", nil
