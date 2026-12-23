@@ -128,6 +128,18 @@ func fleetPaths(home string) []string {
 	}
 }
 
+// crashReports are glob patterns for what macOS files in the account when
+// one of Machine's programs crashes.
+func crashReports(home string) []string {
+	var out []string
+	for _, name := range []string{"managed-machine", "agent-bot-keyd"} {
+		out = append(out,
+			filepath.Join(home, "Library", "Logs", "DiagnosticReports", name+"-*.ips"),
+			filepath.Join(home, "Library", "Application Support", "CrashReporter", name+"_*.plist"))
+	}
+	return out
+}
+
 // homebrewTraces are glob patterns for what brew uninstall leaves behind.
 func homebrewTraces(home, prefix string) []string {
 	cache := filepath.Join(home, "Library", "Caches", "Homebrew")

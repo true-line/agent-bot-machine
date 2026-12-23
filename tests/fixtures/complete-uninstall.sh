@@ -37,6 +37,7 @@ snapshot() {
     } | sort -u > "$1"
 }
 compare() {
+    if trusted; then fail 'Homebrew still trusts the tap'; fi
     comm -13 "$work/before" "$1" > "$work/new"
     # Anything that names Machine, HQ or keyd is ours.
     if grep -Ei 'agent-?bot|agent-machine|managed-machine|true-line|keyd' "$work/new" > "$work/left"; then
@@ -58,7 +59,14 @@ wait_for() {
     fail "timed out waiting for: $*"
 }
 running() { sudo launchctl print "system/$label" > "$work/job" && grep -q 'state = running' "$work/job"; }
+# install.sh trusts the tap by its public URL where Homebrew asks for that.
+if "$brew" commands --quiet | grep -qx trust; then has_trust=true; else has_trust=false; fi
+trusted() { { grep -rl true-line/agent-bot-machine "$HOME/.homebrew" "${XDG_CONFIG_HOME:-$HOME/.config}/homebrew" 2>/dev/null || true; } | grep .; }
 install_all() {
+    if [[ "$has_trust" == true ]]; then
+        "$brew" trust https://github.com/true-line/agent-bot-machine.git
+        trusted >/dev/null || fail 'found no trust record to check'
+    fi
     "$brew" install --formula "$tap/managed-machine"
     "$mm" daemon install
     sudo "$mm" system-daemon install

@@ -36,7 +36,8 @@ command and Machine running as a per-user LaunchAgent.
   install writes `/Library/LaunchDaemons/dev.qwts.agent-machine.plist`
   (root:wheel 0644) with `UserName` set to the Homebrew prefix owner, boots
   out and removes the per-user LaunchAgent, then bootstraps and kickstarts
-  `system/dev.qwts.agent-machine`. The job runs as the prefix owner, never
+  `system/dev.qwts.agent-machine`, without killing the process the load just
+  started. The job runs as the prefix owner, never
   root, because Homebrew refuses root. The program path is the Homebrew `opt`
   link so upgrades keep working. keyd stays a per-user LaunchAgent. While the
   LaunchDaemon exists, `daemon install|start|stop|uninstall` refuse and
@@ -45,7 +46,9 @@ command and Machine running as a per-user LaunchAgent.
   Machine and the pilot HQ leave on the Mac outside software installed on
   request. It names the secrets it destroys and asks first, runs its root step
   as `sudo managed-machine system-daemon purge`, and removes the Machine
-  formula last so a failed run can be repeated. After a plain
+  formula last so a failed run can be repeated. It then withdraws Homebrew's
+  trust in the tap, which `install.sh` asked for and `brew untap` keeps, and
+  deletes the crash reports macOS filed for Machine's programs. After a plain
   `brew uninstall`, the LaunchDaemon's `KeepAlive` path condition and the
   service's own check stop Machine within about a minute.
 - The user-account `managed-machine` CLI is the shim: it reaches the daemon
@@ -62,7 +65,8 @@ command and Machine running as a per-user LaunchAgent.
 - `tests/fixtures/complete-uninstall.sh` compares a macOS runner before
   installation and after `uninstall --all`: twice in a row, and after a plain
   `brew uninstall`. No path, account, launchd job, keychain or keychain item
-  of Machine or HQ remains.
+  of Machine or HQ remains, and Homebrew no longer trusts the tap. A unit
+  test covers which crash reports are removed.
 
 ## Replay
 

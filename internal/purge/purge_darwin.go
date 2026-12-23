@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -13,6 +14,9 @@ import (
 
 	"github.com/qwts/managed-machine/internal/provider/brew"
 )
+
+// machineTapURL is how install.sh names the tap when it asks for trust.
+const machineTapURL = "https://github.com/true-line/agent-bot-machine.git"
 
 // Inspect lists what a purge would destroy, without changing anything.
 func Inspect(home string) (Inventory, error) {
@@ -274,13 +278,36 @@ func HQFormula(prefix string, env []string) error {
 	return runBrew(prefix, env, "uninstall", "--formula", brew.MachineTap+"/"+hqFormula)
 }
 
+// untrustTap withdraws the trust in the tap that install.sh asked Homebrew
+// for; "brew untap" keeps it. Older Homebrew has no trust to withdraw.
+func untrustTap(prefix string, env []string) error {
+	cmd := exec.Command(filepath.Join(prefix, "bin", "brew"), "commands", "--quiet")
+	cmd.Env = append(append([]string{}, env...), brew.Env...)
+	out, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("brew commands: %w", err)
+	}
+	if !slices.Contains(strings.Fields(string(out)), "untrust") {
+		return nil
+	}
+	// Homebrew keeps its trust list under XDG_CONFIG_HOME when that is set.
+	if dir := os.Getenv("XDG_CONFIG_HOME"); dir != "" {
+		env = append(append([]string{}, env...), "XDG_CONFIG_HOME="+dir)
+	}
+	return runBrew(prefix, env, "untrust", "--tap", machineTapURL, brew.MachineTap)
+}
+
 // Finish drops the tap both formulas came from, and what Homebrew itself
 // keeps of an uninstalled formula: its download, its logs and its lock.
+// It also removes crash reports, now that nothing is left to crash.
 func Finish(home, prefix string, env []string) error {
+	if err := untrustTap(prefix, env); err != nil {
+		return err
+	}
 	if err := runBrew(prefix, env, "untap", brew.MachineTap); err != nil {
 		return err
 	}
-	for _, pattern := range homebrewTraces(home, prefix) {
+	for _, pattern := range append(homebrewTraces(home, prefix), crashReports(home)...) {
 		paths, err := filepath.Glob(pattern)
 		if err != nil {
 			return err
