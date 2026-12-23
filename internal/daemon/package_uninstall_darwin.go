@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/qwts/managed-machine/internal/provider/brew"
+	"github.com/qwts/managed-machine/internal/purge"
 	"golang.org/x/sys/unix"
 )
 
@@ -94,13 +95,64 @@ type homebrewMachinePackage struct {
 	name   string
 }
 
-func uninstallMacPackage(deps Deps) error {
+func uninstallMacPackage(deps Deps, all bool, confirm func(string) error) error {
 	executable, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	return removeMacPackage(deps, executable, macPackagePrefixes[:], packageObservers{noSystemHQ: noSystemHQ, grantAbsent: checkPackageLaunchGrant, job: readMachineUserJob, processes: darwinCustodyPIDs})
+	observe := packageObservers{noSystemHQ: noSystemHQ, grantAbsent: checkPackageLaunchGrant, job: readMachineUserJob, processes: darwinCustodyPIDs}
+	if !all {
+		if SystemDaemonInstalled() {
+			return errors.New("Machine runs as a system LaunchDaemon; run 'sudo managed-machine system-daemon uninstall' first, or remove everything with 'managed-machine uninstall --all'")
+		}
+		return removeMacPackage(deps, executable, macPackagePrefixes[:], observe)
+	}
+	var finish func() error
+	// Nothing changes until the package is verified and the person agrees.
+	observe.begin = func(prefix, home string) error {
+		inventory, err := purge.Inspect(home)
+		if err != nil {
+			return err
+		}
+		if err := confirm(inventory.Warning()); err != nil {
+			return err
+		}
+		finish = func() error { return purge.Finish(home, prefix, minimalEnv(home, nil)) }
+		return purge.Elevate(executable)
+	}
+	// Machine's own formula goes last, so any failure can be retried.
+	observe.stopped = func(prefix, home string) error {
+		if err := purge.User(home, prefix); err != nil {
+			return err
+		}
+		return purge.HQFormula(prefix, minimalEnv(home, nil))
+	}
+	if err := removeMacPackage(deps, executable, macPackagePrefixes[:], observe); err != nil {
+		return err
+	}
+	return finish()
 }
+
+// purgeSystem is the root step of a complete removal.
+func purgeSystem() (string, error) {
+	if _, err := sudoOwner(); err != nil {
+		return "", err
+	}
+	if _, err := os.Lstat(receiptHQPlist); !errors.Is(err, os.ErrNotExist) {
+		return "", removeHQFirst
+	}
+	if err := checkPackageLaunchGrant(); err != nil {
+		return "", err
+	}
+	if err := purge.Root(darwinServiceLabel, SystemDaemonPath); err != nil {
+		return "", err
+	}
+	return "absent", nil
+}
+
+// receiptHQPlist is the earlier receipt-managed HQ service, which has its
+// own uninstall.
+const receiptHQPlist = "/Library/LaunchDaemons/ai.true-line.agent-bot-hq.plist"
 
 func removeMacPackage(deps Deps, executable string, prefixes []string, observe packageObservers) error {
 	caller, err := deps.caller()
@@ -133,6 +185,14 @@ func removeMacPackage(deps Deps, executable string, prefixes []string, observe p
 		return err
 	}
 	defer lock.Close()
+	if observe.begin != nil {
+		if err := verifyHomebrewRemovalPrefix(prefix, caller.RegisteredHome); err != nil {
+			return err
+		}
+		if err := observe.begin(prefix, caller.RegisteredHome); err != nil {
+			return err
+		}
+	}
 	if err := observe.requireHQAbsent(); err != nil {
 		return err
 	}
@@ -144,6 +204,11 @@ func removeMacPackage(deps Deps, executable string, prefixes []string, observe p
 	}
 	if err := observe.requireHQAbsent(); err != nil {
 		return err
+	}
+	if observe.stopped != nil {
+		if err := observe.stopped(prefix, caller.RegisteredHome); err != nil {
+			return err
+		}
 	}
 	if err := uninstallHomebrewFormula(prefix, pkg.name, caller.RegisteredHome); err != nil {
 		return err
@@ -424,6 +489,10 @@ type packageObservers struct {
 	grantAbsent func() error
 	job         func(int, string, string) ([]byte, bool, error)
 	processes   func(int) ([]byte, error)
+	// begin and stopped extend a complete removal: before the first change,
+	// and once both services are down but the package is still installed.
+	begin   func(prefix, home string) error
+	stopped func(prefix, home string) error
 }
 
 func (observe packageObservers) requireHQAbsent() error {

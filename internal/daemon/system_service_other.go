@@ -12,6 +12,7 @@ var errSystemDaemonDarwin = errors.New("the system LaunchDaemon is macOS only in
 
 func installSystemDaemon(cli.Context) (string, error) { return "", errSystemDaemonDarwin }
 func uninstallSystemDaemon() (string, error)          { return "", errSystemDaemonDarwin }
+func purgeSystem() (string, error)                    { return "", errSystemDaemonDarwin }
 func systemDaemonStatus() (string, error)             { return "", errSystemDaemonDarwin }
 
 // SystemDaemonInstalled reports whether the system LaunchDaemon plist exists.

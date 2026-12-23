@@ -53,10 +53,16 @@ func systemDaemonPlist(executable, user, home string) (string, error) {
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>
-	<true/>
+	<dict>
+		<key>PathState</key>
+		<dict>
+			<key>%s</key>
+			<true/>
+		</dict>
+	</dict>
 </dict>
 </plist>
-`, darwinServiceLabel, xmlEscape(executable), xmlEscape(user), xmlEscape(home)), nil
+`, darwinServiceLabel, xmlEscape(executable), xmlEscape(user), xmlEscape(home), xmlEscape(executable)), nil
 }
 
 // stableHomebrewExecutable maps a versioned keg path such as

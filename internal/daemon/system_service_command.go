@@ -23,7 +23,11 @@ The managed-machine command in the user account is the user-space shim: it
 reaches the daemon over the same signed local socket as before.
 
 uninstall unloads and removes the LaunchDaemon; run 'managed-machine daemon
-install' afterwards to go back to the per-user LaunchAgent. macOS only.`
+install' afterwards to go back to the per-user LaunchAgent. macOS only.
+
+purge is the root step of 'managed-machine uninstall --all', which runs it for
+you: it removes the LaunchDaemon, HQ's service, code and account, and the
+receipt store.`
 
 // SystemCommand is `managed-machine system-daemon`.
 func SystemCommand() cli.Command {
@@ -42,10 +46,12 @@ func SystemCommand() cli.Command {
 				state, err = installSystemDaemon(ctx)
 			case "uninstall":
 				state, err = uninstallSystemDaemon()
+			case "purge":
+				state, err = purgeSystem()
 			case "status":
 				state, err = systemDaemonStatus()
 			default:
-				return cli.Result{Diagnostic: command.UsageErr("system-daemon verb must be install, uninstall or status")}
+				return cli.Result{Diagnostic: command.UsageErr("system-daemon verb must be install, uninstall, purge or status")}
 			}
 			if err != nil {
 				d := diag.New(diag.DaemonServiceFailed, err.Error())
