@@ -34,6 +34,7 @@ import (
 	"github.com/qwts/managed-machine/internal/provider/uv"
 	"github.com/qwts/managed-machine/internal/provider/winget"
 	"github.com/qwts/managed-machine/internal/registry"
+	"github.com/qwts/managed-machine/internal/secret"
 	"github.com/qwts/managed-machine/internal/skill"
 	"github.com/qwts/managed-machine/internal/software"
 	"github.com/qwts/managed-machine/internal/source"
@@ -196,10 +197,17 @@ func main() {
 					Username: func() (string, error) { return fleet.DefaultUsername(runtime.GOOS) },
 					Now:      time.Now,
 				},
-				ApplyDeps: members.ApplyDeps{DaemonState: membersDaemonState, CheckUpgradePair: daemon.CheckHQUpgradePair},
+				ApplyDeps: members.ApplyDeps{DaemonState: membersDaemonState, CheckUpgradePair: daemon.CheckHQUpgradePair, OwnerPinned: daemon.OwnerPinned},
 			}),
 			daemon.Command(daemonDeps),
 			daemon.UninstallCommand(daemonDeps),
+			daemon.SystemCommand(),
+			secret.Command(secret.Deps{
+				Caller: func() (daemon.Caller, error) { return currentCaller(os.Environ()) },
+				Home:   os.UserHomeDir,
+				Stdin:  os.Stdin,
+				Stdout: os.Stdout,
+			}),
 		},
 		Stdout: os.Stdout,
 		Stderr: os.Stderr,

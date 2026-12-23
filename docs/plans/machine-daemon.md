@@ -144,7 +144,38 @@ flowchart LR
 - `plan software <catalog-name> [--option <declared>] --<declared target>` and
   `plan config`.
 - `apply <plan-id>`: only a saved plan ID (ADR-0012).
-- `update`: re-run the declared flavor.
+- `update`: re-run the declared flavor. `apply` and `update` run off the
+  accept loop, one at a time, and get 30 minutes each from when they start
+  running, so a Homebrew install keeps its reply. Each runs against one
+  catalog snapshot; a catalog delivered meanwhile applies to the next one.
+  `TryRPC` waits up to an hour for these two verbs.
+- `defaults` (macOS only): read, or write and read back, one user default
+  for the prefix owner, for HQ's settings page. `name` is the domain
+  (`NSGlobalDomain`, `-g` or a reverse-DNS name), `option` is the key and
+  `target` is empty to read or `<bool|int|float|string>:<value>` to write.
+  Every field is signed; anything else is refused. The reply state is
+  `read`, `written`, or `unconfirmed` when a write ran but its value could
+  not be read back. Machine runs
+  `/usr/bin/defaults` through `internal/macdefaults`, outside the daemon
+  package's audited process boundaries. Off macOS the verb is refused as
+  unimplemented.
+- `relaunch` (macOS only): restart the prefix owner's Dock or Finder, so a
+  changed default shows. `name` is `Dock` or `Finder`; anything else is
+  refused. Machine runs `/usr/bin/killall` through `internal/macdefaults`
+  and macOS starts the app again. The reply state is `relaunched`, or
+  `not-running` when that account has no such app open.
+- `packages`: the installed Homebrew formulae and casks, for the packages
+  page of HQ's local UI. `option` is `list`, or `refresh` to run `brew update`
+  first so new versions show; nothing else is accepted. It installs and
+  upgrades nothing. It runs off the accept loop, and a refresh waits for a
+  running install. The reply line may be up to 1 MiB. Each package says
+  whether Machine can upgrade it (`upgradable`): an outdated, unpinned
+  formula from `homebrew/core`.
+- Upgrading one formula uses `plan` and `apply` with a catalog row that
+  declares the option `upgrade`. It keeps the saved plan and the receipt of an
+  install, plans nothing when the formula is already current, and is refused
+  for a formula that is missing, pinned or from another tap. A refused `apply`
+  says why the package manager stopped, in one line of at most 300 characters.
 - `catalog`: accept a signed catalog envelope from the paired agent-daemon.
 - Paired HQ device operations use the administrative
   [keyd device provider](../../keyd/README.md#managed-device-custody-on-macos).
@@ -486,6 +517,25 @@ the read-only prefix, npm failed with EROFS on `~/.npm`, and uv could not take
 its lock in `~/.cache`.
 
 ### macOS package lifecycle coordination
+
+The Machine tap uses `agent-bot-machine` for the renamed formula and
+`managed-machine` for legacy installations. The linked commands continue to
+be `managed-machine`, `agent-machine` and `agent-bot-keyd`. Package removal
+selects the running CLI's active keg under the Homebrew prefix. It verifies
+the command links and the Machine tap in that keg's `INSTALL_RECEIPT.json`
+before invoking Homebrew with the selected formula's fully qualified name.
+For a migrated install, the old `opt/managed-machine` link may resolve to
+the same active keg under `Cellar/agent-bot-machine`. The old Cellar rack may
+also be a compatibility link to the same rack. A second or unlinked keg,
+an unrelated receipt, or a manually staged binary prevents package removal.
+
+Replay package removal against each layout: a legacy keg, a fresh renamed
+keg, and a renamed keg with Homebrew's old opt and Cellar aliases. Verify
+the original and background-session keyd plist forms in each layout. In
+each case remove any managed HQ service first, check that Homebrew receives
+the selected formula name, and verify that both Machine user services,
+their command links and the Machine kegs are gone. The native
+`TestHomebrewPackageUninstall` test covers these layouts and refusal cases.
 
 Machine service changes and root-managed HQ apply and removal coordinate
 through the registered administrator's `Library` directory. The per-owner

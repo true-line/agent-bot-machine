@@ -1,7 +1,9 @@
 #!/bin/bash
 # Pre-release qualification of the checked-out code through Homebrew and launchd.
+# With --all it qualifies the complete removal instead of the retained one.
 set -euo pipefail
-[[ "$#" == 0 && "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
+all="${1:-}"
+[[ "$#" -le 1 && ( -z "$all" || "$all" == --all ) && "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
    "$(uname -sm)" == 'Darwin arm64' && "$(id -u)" != 0 && "$(stat -f %u /opt/homebrew)" == "$(id -u)" ]] || exit 1
 case "$(/usr/bin/sw_vers -productVersion)" in 15.*|27.*) ;; *) exit 1;; esac
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -48,6 +50,11 @@ git -C "$work/tap" init --quiet
 git -C "$work/tap" add Formula
 git -C "$work/tap" -c user.name='Machine CI' -c user.email=fixture@invalid -c commit.gpgsign=false commit --quiet -m 'Install this disposable source build'
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1
+if [[ "$all" == --all ]]; then
+    MM_KEYD_CUSTODY_TEST=1 bash tests/fixtures/with-keyd-test-keychain.sh \
+        bash tests/fixtures/complete-uninstall.sh "$work/tap"
+    exit
+fi
 "$brew" tap "$tap" "file://$work/tap"
 "$brew" install --formula "$tap/managed-machine"
 # An installation stopped before the first HQ apply has no root receipt store.

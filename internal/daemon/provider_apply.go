@@ -220,7 +220,13 @@ func recipeOptions(item Item, option string) (map[string]string, error) {
 	}
 	switch {
 	case item.Formula != "":
-		return map[string]string{"formula": item.Formula}, nil
+		opts := map[string]string{"formula": item.Formula}
+		// The one declared option a brew row acts on: upgrade what is
+		// installed rather than install what is missing.
+		if option == brew.ActionUpgrade {
+			opts["action"] = brew.ActionUpgrade
+		}
+		return opts, nil
 	case caskRecipe(item):
 		return caskOptions(item), nil
 	case appCopyRecipe(item):
@@ -341,7 +347,7 @@ func archiveOptions(item Item) map[string]string {
 // token, and a uv row its tool token. A brew cask row carries the cask
 // token, app name, team id, and hosts. That recipe is the only field set
 // sent to the provider. The request option stays a declared selector and is
-// not sent to brew, npm, or uv. A privilege error from Plan does not call Apply.
+// not sent to npm or uv; a brew formula row acts on "upgrade" only. A privilege error from Plan does not call Apply.
 func applyWithProvider(ctx context.Context, item Item, option, target, stateDir string, impl provider.Provider) error {
 	opts, err := recipeOptions(item, option)
 	if err != nil {
@@ -469,6 +475,6 @@ const machineTap = brew.MachineTap
 func verifyHomebrewRemovalPrefix(prefix, home string) error {
 	return brew.VerifyMachineRemovalPrefix(prefix, minimalEnv(home, nil))
 }
-func uninstallHomebrewFormula(prefix, home string) error {
-	return brew.UninstallMachineFormula(prefix, minimalEnv(home, nil))
+func uninstallHomebrewFormula(prefix, name, home string) error {
+	return brew.UninstallMachineFormula(prefix, name, minimalEnv(home, nil))
 }

@@ -1,12 +1,14 @@
 package daemon
 
 import (
+	"bufio"
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -101,7 +103,8 @@ status is running when the socket accepts, installed when only the unit
 file exists, and absent otherwise. channel=signed is the RPC proof.
 They refuse root, agent accounts, agent sessions, and a foreign home.
 The unit is a LaunchAgent, a systemd user unit, or a Windows service
-description. Nothing is registered with a system service manager.`,
+description. On macOS, sudo managed-machine system-daemon install moves it to
+a system LaunchDaemon that runs as the prefix owner; these verbs then refuse.`,
 		Run: func(ctx cli.Context, args []string) cli.Result {
 			return run(deps, ctx, args)
 		},
@@ -174,6 +177,12 @@ func run(deps Deps, ctx cli.Context, args []string) (result cli.Result) {
 	goos := deps.GOOS
 	if goos == "" {
 		goos = hostOS()
+	}
+	if goos == "darwin" && SystemDaemonInstalled() {
+		switch verb {
+		case "install", "start", "stop", "uninstall":
+			return serviceFailed(fmt.Errorf("Machine runs as the system LaunchDaemon %s; use 'sudo managed-machine system-daemon uninstall' before %s", SystemDaemonPath, verb))
+		}
 	}
 	if identitySet && (verb != "run" || goos != "darwin" || !exactKey(requiredIdentity)) {
 		return cli.Result{Diagnostic: command.UsageErr("--require-identity takes the paired Machine's lowercase SHA-256 fingerprint with daemon run on macOS")}
@@ -269,7 +278,11 @@ func run(deps Deps, ctx cli.Context, args []string) (result cli.Result) {
 			return serviceFailed(err)
 		}
 		sock := ChannelSocket()
-		rec := output.New().Set("service", "agent-machine").Set("scope", "user").Set("state", serviceState(on, SocketListening(sock))).Set("os", goos)
+		scope := "user"
+		if goos == "darwin" && SystemDaemonInstalled() {
+			on, scope = true, "system"
+		}
+		rec := output.New().Set("service", "agent-machine").Set("scope", scope).Set("state", serviceState(on, SocketListening(sock))).Set("os", goos)
 		key := filepath.Join(stateDir(root), "client.key")
 		if handled, res, rpcErr := signedRPC(caller, sock, key, "status", ""); handled && rpcErr == nil && res.OK {
 			rec.Set("channel", "signed").Set("daemon", res.State)
@@ -594,18 +607,57 @@ func (d Deps) executable(ctx cli.Context) (string, error) {
 func UninstallCommand(deps Deps) cli.Command {
 	return cli.Command{
 		Name: "uninstall", Summary: "Remove the active macOS Homebrew Machine, keyd, and their user services",
-		Usage: "managed-machine uninstall\nRun as the Homebrew prefix administrator after removing the managed HQ service. Pairing, keys, receipts and other applications are preserved.",
+		Usage: `managed-machine uninstall
+managed-machine uninstall --all [--yes]
+
+Run as the Homebrew prefix administrator, without sudo.
+
+Without --all this removes the package and its user services after the managed
+HQ service is gone. Pairing, keys, receipts and other applications are kept.
+
+--all removes everything Machine and HQ put on this Mac: both services, the
+_agent-bot-hq account and its home, pairing, keys, stored secrets, receipts,
+state, both Homebrew packages and their tap. It lists the secrets it will
+destroy and asks before changing anything; --yes answers for you. It runs one
+step with sudo, because root owns the LaunchDaemons, the account and the
+receipts. Packages Machine installed on request stay installed.`,
 		Run: func(ctx cli.Context, args []string) cli.Result {
-			if len(args) != 0 {
-				return cli.Result{Diagnostic: command.UsageErr("uninstall takes no arguments")}
+			var all, yes bool
+			for _, arg := range args {
+				switch {
+				case arg == "--all" && !all:
+					all = true
+				case arg == "--yes" && !yes:
+					yes = true
+				default:
+					return cli.Result{Diagnostic: command.UsageErr("uninstall takes only --all and --yes")}
+				}
+			}
+			if yes && !all {
+				return cli.Result{Diagnostic: command.UsageErr("--yes goes with --all")}
 			}
 			if deps.GOOS != "darwin" {
 				return serviceFailed(errors.New("package uninstall is supported for macOS Homebrew installations"))
 			}
-			if err := uninstallMacPackage(deps); err != nil {
+			confirm := func(warning string) error { return confirmRemoval(warning, yes, os.Stdin, os.Stderr) }
+			if err := uninstallMacPackage(deps, all, confirm); err != nil {
 				return serviceFailed(err)
 			}
 			return cli.Result{Records: []*output.Record{output.New().Set("package", "managed-machine").Set("state", "removed")}}
 		},
 	}
+}
+
+// confirmRemoval shows what will be destroyed and requires a typed answer.
+func confirmRemoval(warning string, yes bool, in io.Reader, out io.Writer) error {
+	fmt.Fprint(out, warning)
+	if yes {
+		return nil
+	}
+	fmt.Fprint(out, "\nType remove to continue: ")
+	answer, _ := bufio.NewReader(in).ReadString('\n')
+	if strings.TrimSpace(answer) != "remove" {
+		return errors.New("nothing was removed")
+	}
+	return nil
 }

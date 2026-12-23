@@ -226,9 +226,40 @@ func Run(ctx context.Context, root string) error {
 	return runService(ctx, root, "")
 }
 
+const removedCheckEvery = 30 * time.Second
+
+// stopWhenRemoved ends the service after a plain "brew uninstall", which
+// runs no code of ours and would leave the old process serving. Two misses
+// in a row are required, because "brew upgrade" relinks the program.
+func stopWhenRemoved(ctx context.Context, stop func(), program string, every time.Duration) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	missing := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if _, err := os.Stat(program); !errors.Is(err, os.ErrNotExist) {
+			missing = 0
+			continue
+		}
+		if missing++; missing == 2 {
+			stop()
+			return
+		}
+	}
+}
+
 func runService(ctx context.Context, root, requiredIdentity string) error {
 	if err := checkMachineAdmission(); err != nil {
 		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if SystemDaemonInstalled() && filepath.IsAbs(os.Args[0]) {
+		go stopWhenRemoved(ctx, cancel, os.Args[0], removedCheckEvery)
 	}
 	dir := stateDir(root)
 	priv, err := serviceKey(root, requiredIdentity)
@@ -272,6 +303,7 @@ func runService(ctx context.Context, root, requiredIdentity string) error {
 		account = current.Username
 	}
 	session := &catalogSession{cat: catalog}
+	var why failure
 	planner := Planner{
 		current:  session.current,
 		StateDir: dir,
@@ -279,21 +311,30 @@ func runService(ctx context.Context, root, requiredIdentity string) error {
 		Exec: func(item Item, option, target string) error {
 			impl, err := runProvider(root, item)
 			if err != nil {
-				return err
+				return why.set(err)
 			}
-			return applyWithProvider(ctx, item, option, target, dir, impl)
+			return why.set(applyWithProvider(ctx, item, option, target, dir, impl))
 		},
 	}
 	stage2a, cooperativeRecovery := stage2aServiceHandlers(priv, dir, account)
 	return Serve(ctx, ln, gate, priv, peerCred, Hooks{
-		Status:       func() (string, []byte, error) { return statusBody(dir) },
-		Receipts:     func() ([]byte, error) { return receiptsBody(dir) },
-		Plan:         planner.Plan,
-		Apply:        planner.Apply,
-		Update:       planner.Update,
+		Status:   func() (string, []byte, error) { return statusBody(dir) },
+		Receipts: func() ([]byte, error) { return receiptsBody(dir) },
+		Plan:     planner.Plan,
+		Reason:   why.take,
+		Apply: func(planID, name, option, target, soul, harness, session string) string {
+			why.take() // a refusal before the provider runs has no reason yet
+			return planner.snapshot().Apply(planID, name, option, target, soul, harness, session)
+		},
+		Update: func(name, soul, harness, session string) (string, string) {
+			return planner.snapshot().Update(name, soul, harness, session)
+		},
 		Catalog:      func(req Request) (string, string, string) { return session.accept(dir, req) },
 		HQDevice:     func(req Request) Response { return requestHQDevice(ctx, root, priv, req, time.Now, runDeviceKeyd) },
 		Stage2a:      stage2a,
+		Defaults:     defaultsHook(),
+		Relaunch:     relaunchHook(),
+		Packages:     packagesHook(ctx, root),
 		MembersPlans: func(option, id string) ([]byte, error) { return readMembersPlans(root, option, id) },
 		ServiceRecovery: func(req Request) Response {
 			return recoverHQService(dir, priv.Public().(ed25519.PublicKey), req, time.Now, func(id, digest string, uid int) (string, error) {

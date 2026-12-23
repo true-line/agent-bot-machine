@@ -25,6 +25,18 @@ exact Machine challenge. Fresh approvals await a compatible unbundled
 owner-presence provider. Existing pairings continue to use their saved pins.
 See [owner approval for a new HQ pairing](docs/plans/macos-signing.md#owner-approval-for-a-new-hq-pairing).
 
+### Add Agent-Bot HQ (pilot)
+
+HQ gives this Mac a local web UI and asks Machine to install and update packages. It needs Machine v0.12.8 or later. After the installer above, run these as the administrator who owns Homebrew:
+
+```sh
+brew install true-line/agent-bot-machine/agent-bot-hq
+agent-bot-hq setup
+agent-bot-hq ui
+```
+
+`setup` starts both services and pairs them. It asks for your password, because root owns the LaunchDaemons and HQ's service account. `ui` opens the web UI with a one-time sign-in link.
+
 ### Delivery channels
 
 | Platform | Install method |
@@ -86,6 +98,18 @@ Bare `managed-machine status [--json|--human]` is served by the portable Go core
 
 ## Uninstall on macOS
 
+To remove Machine and HQ completely, open a login Terminal as the administrator who owns Homebrew and run:
+
+```sh
+managed-machine uninstall --all
+```
+
+It lists the stored secrets it will destroy and asks before it changes anything. Then it removes both services, HQ's code, the `_agent-bot-hq` account and its home, pairing, keys, secrets, receipts, state, both Homebrew packages and their tap. One step asks for your password, because root owns the LaunchDaemons, the account and the receipts. Packages Machine installed for you stay installed. If macOS refuses to delete the account, give your terminal Full Disk Access in System Settings, Privacy & Security, and run the command again.
+
+`brew uninstall` alone runs no code from the package, so it can only remove the package. Machine's service notices within about a minute and stops, and nothing is left running, but the LaunchDaemon file, the account, keys and secrets stay on disk. To clear those, install the package again and run `managed-machine uninstall --all`.
+
+The rest of this section covers removals that keep keys and receipts.
+
 Before removal, run `managed-machine uninstall --help` as an ordinary user and look for a line containing only `managed-machine uninstall`. If Machine installed a dedicated HQ service, also check that `managed-machine members --help` lists `members uninstall-hq --list`. The v0.12.4 release prints general help and exits successfully even when the requested uninstall command is unavailable. To use the receipt-based removal procedure below, upgrade to a release that lists the required commands and retain the existing receipts through that upgrade.
 
 Open a login Terminal as the administrator who owns Homebrew. If a harness launch grant is installed, retire it through the paired HQ before removing HQ or Machine. See the [launch rule review procedure](docs/plans/member-accounts.md#review-a-macos-harness-launch-rule). If Machine installed a dedicated HQ service, use its matching applied plan ID to remove that service first. The preview shows what will be removed. The list and preview work with HQ offline.
@@ -107,6 +131,11 @@ managed-machine uninstall
 ```
 
 Machine unloads its two user services, removes their LaunchAgents and stale sockets, and invokes Homebrew to remove the formula and its command links. The dedicated HQ account and its home, the administrator’s keys, pairing and revocation history, and install receipts are retained. A retired standalone-signing authorization stays retired across uninstall and reinstall. Archives and Node runtimes staged separately by an operator remain at their original locations. Applications and accounts previously provisioned with Machine have their own lifecycles.
+
+Machine identifies the active keg and its installation receipt before asking
+Homebrew to remove it. The lifecycle accepts the `managed-machine` and
+`agent-bot-machine` Cellar layouts, including Homebrew's old-name links
+when they resolve to the same migrated keg.
 
 If Identity installed its own keyd LaunchAgent, the Homebrew uninstall can report `preserving a customized or unrelated Machine LaunchAgent`. It stops before unloading either job or removing the formula. Use `agent-bot keyd status` in the account that installed Identity to check its registration. If you also intend to retire that Identity service, use [Identity’s keyd uninstall procedure](https://github.com/true-line/agent-bot-identity/blob/c38360696ba82e7ca2b6d542d53aed4a9596bcec/docs/soul-credentials.md#L233-L237), then retry Machine removal. If Identity still needs the job, keep the formula installed.
 

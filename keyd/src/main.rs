@@ -14,6 +14,9 @@
 //!       which agent-bot pins from this code-signed binary before trusting
 //!       an `owner/presence` assertion (agent-bot-identity #416) or a record
 //!       of the owner's statement keys (#753).
+//!   agent-bot-keyd enclave-seal | enclave-open
+//!       Seals a Machine secret from stdin with a new Secure Enclave key, or
+//!       opens such a blob; the result goes to stdout. Machine stores the blob.
 //!   agent-bot-keyd --version
 //!
 //! Keys live only in Keychain items keyd created, so their access lists
@@ -25,6 +28,7 @@
 mod account;
 mod audit;
 mod consent;
+mod enclave_secret;
 mod github;
 mod grant;
 #[cfg(any(target_os = "macos", test))]
@@ -206,6 +210,19 @@ fn main() -> ExitCode {
         }
         eprintln!("agent-bot-keyd: device custody unavailable");
         return ExitCode::FAILURE;
+    }
+    if let Some(op) = args.first().and_then(|c| enclave_secret::Op::parse(c)) {
+        if args.len() != 1 {
+            eprintln!("agent-bot-keyd: usage: enclave-seal|enclave-open (data on stdin)");
+            return ExitCode::FAILURE;
+        }
+        return match enclave_secret::command(op) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("agent-bot-keyd: {error}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if args.first().map(String::as_str) == Some("--version") {
         println!("agent-bot-keyd {}", env!("CARGO_PKG_VERSION"));
