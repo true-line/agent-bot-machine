@@ -12,7 +12,8 @@ import (
 // ActivateUserService loads the per-user unit. It does not use root.
 // Windows only writes the description, so activation is a no-op there.
 // Darwin bootstraps the GUI domain, then the user domain; "not found" on
-// bootstrap is a failure. Kickstart follows a successful load.
+// bootstrap is a failure. The load starts the unit (RunAtLoad); kickstart,
+// without -k, only makes sure and does not kill the new process.
 func ActivateUserService(goos, path string) error {
 	switch goos {
 	case "darwin":
@@ -34,11 +35,11 @@ func activateDarwin(path string, uid int) error {
 	_ = launchctl("bootout", user, path)
 	label := unitServiceLabel(path)
 	if err := launchctl("bootstrap", gui, path); err == nil {
-		return launchctl("kickstart", "-k", gui+"/"+label)
+		return launchctl("kickstart", gui+"/"+label)
 	} else {
 		guiErr := err
 		if err := launchctl("bootstrap", user, path); err == nil {
-			return launchctl("kickstart", "-k", user+"/"+label)
+			return launchctl("kickstart", user+"/"+label)
 		} else {
 			return fmt.Errorf("launchctl bootstrap failed (gui: %v; user: %v)", guiErr, err)
 		}
