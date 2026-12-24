@@ -66,8 +66,7 @@ func (p *Provider) Installed(ctx context.Context) ([]Package, error) {
 		} `json:"formulae"`
 		Casks []struct {
 			caskInfo
-			Desc     string `json:"desc"`
-			Outdated bool   `json:"outdated"`
+			Desc string `json:"desc"`
 		} `json:"casks"`
 	}
 	if err := json.Unmarshal(r.Stdout, &doc); err != nil {
@@ -89,7 +88,8 @@ func (p *Provider) Installed(ctx context.Context) ([]Package, error) {
 	for _, c := range doc.Casks {
 		out = append(out, Package{
 			Name: c.Token, Kind: "cask", Desc: clip(c.Desc, maxDesc), Tap: c.Tap,
-			Version: c.installedVersion(), Latest: c.Version, Outdated: c.Outdated, Requested: true,
+			Version: c.installedVersion(), Latest: c.Version, Outdated: c.Outdated, Pinned: c.Pinned, Requested: true,
+			Upgradable: c.Outdated && c.installedVersion() != "" && caskUpgradable(&c.caskInfo) == nil,
 		})
 	}
 	return out, nil

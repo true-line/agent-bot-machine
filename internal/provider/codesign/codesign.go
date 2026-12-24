@@ -62,25 +62,9 @@ func VerifyWithEnv(ctx context.Context, run provider.Runner, env []string, bundl
 		return provider.Kind(provider.ErrSignatureRejected, fmt.Sprintf("expected app bundle missing at %s", bundle))
 	}
 
-	res, err := run(ctx, CodesignPath, []string{"-dv", "--verbose=2", bundle}, env)
-	if err != nil || res.Exit != 0 {
-		return provider.Kind(provider.ErrSignatureRejected, fmt.Sprintf("codesign inspect failed for %s", bundle))
-	}
-	combined := string(res.Stdout) + "\n" + string(res.Stderr)
-	hasAuthorityLine := false
-	hasDevIDAuthority := false
-	actualTeam := ""
-	for _, raw := range strings.Split(combined, "\n") {
-		line := strings.TrimSpace(strings.TrimSuffix(raw, "\r"))
-		if strings.HasPrefix(line, "Authority=") {
-			hasAuthorityLine = true
-			if strings.Contains(line, "Authority=Developer ID Application") {
-				hasDevIDAuthority = true
-			}
-		}
-		if actualTeam == "" && strings.HasPrefix(line, "TeamIdentifier=") {
-			actualTeam = strings.TrimSpace(strings.TrimPrefix(line, "TeamIdentifier="))
-		}
+	hasAuthorityLine, hasDevIDAuthority, actualTeam, err := inspect(ctx, run, env, bundle)
+	if err != nil {
+		return err
 	}
 	if hasAuthorityLine && !hasDevIDAuthority {
 		return provider.Kind(provider.ErrSignatureRejected, fmt.Sprintf("%s is not signed with a Developer ID Application certificate", bundle))
@@ -108,4 +92,39 @@ func VerifyWithEnv(ctx context.Context, run provider.Runner, env []string, bundl
 		}
 	}
 	return provider.Kind(provider.ErrSignatureRejected, fmt.Sprintf("codesign --verify and Gatekeeper notarization check failed for %s", bundle))
+}
+
+// inspect reads who signed bundle, without checking the signature.
+func inspect(ctx context.Context, run provider.Runner, env []string, bundle string) (hasAuthority, hasDevID bool, team string, err error) {
+	res, err := run(ctx, CodesignPath, []string{"-dv", "--verbose=2", bundle}, env)
+	if err != nil || res.Exit != 0 {
+		return false, false, "", provider.Kind(provider.ErrSignatureRejected, fmt.Sprintf("codesign inspect failed for %s", bundle))
+	}
+	for _, raw := range strings.Split(string(res.Stdout)+"\n"+string(res.Stderr), "\n") {
+		line := strings.TrimSpace(strings.TrimSuffix(raw, "\r"))
+		if strings.HasPrefix(line, "Authority=") {
+			hasAuthority = true
+			if strings.Contains(line, "Authority=Developer ID Application") {
+				hasDevID = true
+			}
+		}
+		if team == "" && strings.HasPrefix(line, "TeamIdentifier=") {
+			team = strings.TrimSpace(strings.TrimPrefix(line, "TeamIdentifier="))
+		}
+	}
+	return hasAuthority, hasDevID, team, nil
+}
+
+// SignerWithEnv is the Team ID that signed an installed bundle. The bundle
+// has to pass VerifyWithEnv for that Team ID, so the answer comes from a
+// signature that is still intact.
+func SignerWithEnv(ctx context.Context, run provider.Runner, env []string, bundle string) (string, error) {
+	_, hasDevID, team, err := inspect(ctx, run, env, bundle)
+	if err != nil {
+		return "", err
+	}
+	if !hasDevID || team == "" || team == "not set" {
+		return "", provider.Kind(provider.ErrSignatureRejected, fmt.Sprintf("%s is not signed with a Developer ID", bundle))
+	}
+	return team, VerifyWithEnv(ctx, run, env, bundle, team, false)
 }
