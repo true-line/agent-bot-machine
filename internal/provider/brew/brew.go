@@ -74,9 +74,9 @@ type Provider struct {
 	AllowRollingURL bool
 	// Writable and Owned report on the prefix and appdir; nil uses the OS checks.
 	Writable func(path string) bool
+	Owned    func(path string) bool
 	// Processes returns the path of every running executable; nil asks the OS.
 	Processes func() ([]string, error)
-	Owned    func(path string) bool
 
 	plannedCask *caskOptions
 }
