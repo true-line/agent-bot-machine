@@ -48,7 +48,9 @@ command and Machine running as a per-user LaunchAgent.
   as `sudo managed-machine system-daemon purge`, and removes the Machine
   formula last so a failed run can be repeated. It then withdraws Homebrew's
   trust in the tap, which `install.sh` asked for and `brew untap` keeps, and
-  deletes the crash reports macOS filed for Machine's programs. After a plain
+  deletes the crash reports macOS filed for Machine's programs. HQ's login
+  helper, a LaunchAgent, is stopped for every account signed in to the
+  desktop. After a plain
   `brew uninstall`, the LaunchDaemon's `KeepAlive` path condition and the
   service's own check stop Machine within about a minute.
 - The user-account `managed-machine` CLI is the shim: it reaches the daemon

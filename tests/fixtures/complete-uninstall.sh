@@ -11,6 +11,8 @@ mm=$prefix/bin/managed-machine
 tap=true-line/agent-bot-machine
 label=dev.qwts.agent-machine
 hq=ai.true-line.agent-bot-hq-core
+session=ai.true-line.agent-bot-hq-session
+desktop="$(stat -f %u /dev/console)"
 hq_code='/Library/Application Support/agent-bot-hq'
 work="$(mktemp -d)"
 trap 'sudo launchctl print system/$label 2>/dev/null | head -40 || true; rm -rf "$work"' EXIT
@@ -37,6 +39,7 @@ snapshot() {
     } | sort -u > "$1"
 }
 compare() {
+    if sudo launchctl print "gui/$desktop/$session" >/dev/null 2>&1; then fail 'the login helper still runs'; fi
     if trusted; then fail 'Homebrew still trusts the tap'; fi
     comm -13 "$work/before" "$1" > "$work/new"
     # Anything that names Machine, HQ or keyd is ours.
@@ -89,6 +92,18 @@ install_all() {
 </dict></plist>
 PLIST
     sudo launchctl bootstrap system "/Library/LaunchDaemons/$hq.plist"
+    # HQ's login helper, loaded for whoever is signed in to the desktop.
+    sudo mkdir -p /var/agent-bot-hq-session
+    sudo tee "/Library/LaunchAgents/$session.plist" >/dev/null <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>$session</string>
+<key>ProgramArguments</key><array><string>/bin/sleep</string><string>100000</string></array>
+<key>RunAtLoad</key><true/>
+</dict></plist>
+PLIST
+    sudo launchctl bootstrap "gui/$desktop" "/Library/LaunchAgents/$session.plist"
     sudo -u _agent-bot-hq defaults read -g AppleLocale >/dev/null 2>&1 || true
 }
 

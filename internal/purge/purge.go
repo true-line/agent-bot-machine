@@ -7,18 +7,24 @@ package purge
 import (
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
 // Names the pilot HQ (agent-bot-hq core/service.mjs) installs under.
 const (
-	hqLabel   = "ai.true-line.agent-bot-hq-core"
-	hqPlist   = "/Library/LaunchDaemons/" + hqLabel + ".plist"
-	hqCode    = "/Library/Application Support/agent-bot-hq"
-	hqAccount = "_agent-bot-hq"
-	hqHome    = "/var/agent-bot-hq"
-	hqRole    = "Agent Bot HQ"
-	hqFormula = "agent-bot-hq"
+	hqLabel = "ai.true-line.agent-bot-hq-core"
+	hqPlist = "/Library/LaunchDaemons/" + hqLabel + ".plist"
+	hqCode  = "/Library/Application Support/agent-bot-hq"
+	// HQ's login helper, which launchd runs in every desktop login, and the
+	// folder with the socket it uses to reach HQ.
+	hqSessionLabel = "ai.true-line.agent-bot-hq-session"
+	hqSessionPlist = "/Library/LaunchAgents/" + hqSessionLabel + ".plist"
+	hqSessionDir   = "/var/agent-bot-hq-session"
+	hqAccount      = "_agent-bot-hq"
+	hqHome         = "/var/agent-bot-hq"
+	hqRole         = "Agent Bot HQ"
+	hqFormula      = "agent-bot-hq"
 	// receiptStore holds root's record of applied account plans.
 	receiptStore = "/private/var/db/managed-machine"
 	// keydService prefixes every login keychain item agent-bot-keyd makes.
@@ -59,6 +65,20 @@ func (i Inventory) Warning() string {
 		}
 	}
 	return b.String()
+}
+
+// personUIDs reads `dscl . -list /Users UniqueID` for the accounts people
+// sign in with; macOS keeps service accounts below 500.
+func personUIDs(list string) []string {
+	var uids []string
+	for _, line := range strings.Split(list, "\n") {
+		if f := strings.Fields(line); len(f) == 2 {
+			if uid, err := strconv.Atoi(f[1]); err == nil && uid >= 500 {
+				uids = append(uids, f[1])
+			}
+		}
+	}
+	return uids
 }
 
 type keychainItem struct{ service, account string }
