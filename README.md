@@ -27,7 +27,7 @@ See [owner approval for a new HQ pairing](docs/plans/macos-signing.md#owner-appr
 
 ### Add Agent-Bot HQ (pilot)
 
-HQ gives this Mac a local web UI and asks Machine to install and update packages. It needs Machine v0.12.8 or later. After the installer above, run these as the administrator who owns Homebrew:
+HQ gives this Mac a local web UI and asks Machine to install and update packages. It needs Machine v0.12.9 or later. After the installer above, run these as the administrator who owns Homebrew:
 
 ```sh
 brew install true-line/agent-bot-machine/agent-bot-hq
