@@ -87,13 +87,20 @@ func UninstallMachineFormula(prefix, name string, env []string) error {
 	return nil
 }
 
+// launchdAbsent reports that launchctl found no such service (113) or domain
+// (112). It exits 125 for the GUI domain of an account that is not signed in to
+// the desktop, as when a separate administrator owns Homebrew.
+func launchdAbsent(err error) bool {
+	return exitedWith(err, 113) || exitedWith(err, 112) || exitedWith(err, 125)
+}
+
 // ReadMachineUserJob reads current job metadata without logging its environment.
 func ReadMachineUserJob(uid int, domain, label string) ([]byte, bool, error) {
 	target := domain + "/" + strconv.Itoa(uid) + "/" + label
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "/bin/launchctl", "print", target).Output()
-	if exitedWith(err, 113) || exitedWith(err, 112) {
+	if launchdAbsent(err) {
 		return nil, false, nil
 	}
 	if err != nil {

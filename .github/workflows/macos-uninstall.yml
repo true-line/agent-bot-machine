@@ -14,6 +14,7 @@ on:
       - 'scripts/build-darwin-keyd'
       - 'tests/fixtures/*homebrew-uninstall*.sh'
       - 'tests/fixtures/complete-uninstall.sh'
+      - 'tests/fixtures/as-separate-homebrew-admin.sh'
       - 'tests/fixtures/homebrew-launch-agents.py'
       - 'tests/fixtures/paired-darwin-hq-*'
       - 'tests/members-apply-macos.test.sh'
@@ -62,3 +63,17 @@ jobs:
           cache: false
       - name: Compare the Mac before installation and after managed-machine uninstall --all
         run: bash tests/fixtures/source-homebrew-uninstall.sh --all
+  separate-admin-removal:
+    name: Install and remove everything as a Homebrew admin who is not signed in to the desktop
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Give Homebrew to another administrator and run the complete removal from that account
+        run: bash tests/fixtures/as-separate-homebrew-admin.sh bash tests/fixtures/source-homebrew-uninstall.sh --all
