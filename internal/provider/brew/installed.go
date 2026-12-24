@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -30,6 +33,9 @@ type Package struct {
 	Upgradable bool `json:"upgradable"`
 	// Why says what stops the upgrade of an outdated package.
 	Why string `json:"why,omitempty"`
+	// SparkleID is the preferences domain of an app that updates itself with
+	// Sparkle and that Machine can keep up to date instead.
+	SparkleID string `json:"sparkle_id,omitempty"`
 }
 
 const maxDesc = 160
@@ -108,10 +114,45 @@ func (p *Provider) Installed(ctx context.Context) ([]Package, error) {
 		out = append(out, Package{
 			Name: c.Token, Kind: "cask", Desc: clip(c.Desc, maxDesc), Tap: c.Tap,
 			Version: c.installedVersion(), Latest: c.Version, Outdated: c.Outdated, Pinned: c.Pinned, Requested: true,
-			Upgradable: upgradable, Why: why,
+			Upgradable: upgradable, Why: why, SparkleID: p.sparkleID(ctx, &c.caskInfo, appDir),
 		})
 	}
 	return out, nil
+}
+
+const plutilPath = "/usr/bin/plutil"
+
+var preferencesDomain = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,154}$`)
+
+// sparkleID is the domain Sparkle reads its settings from in the cask's app,
+// or "" when the app has no Sparkle or Machine could not upgrade the app.
+func (p *Provider) sparkleID(ctx context.Context, c *caskInfo, appDir string) string {
+	app, err := p.upgradeApp(c, appDir)
+	if err != nil || app == "" || c.installedVersion() == "" {
+		return ""
+	}
+	contents := filepath.Join(appDir, app, "Contents")
+	if fi, err := os.Stat(filepath.Join(contents, "Frameworks", "Sparkle.framework")); err != nil || !fi.IsDir() {
+		return ""
+	}
+	if _, err := p.caskUpgradable(c, appDir); err != nil {
+		return ""
+	}
+	// An app can name another domain than its own.
+	for _, key := range []string{"SUDefaultsDomain", "CFBundleIdentifier"} {
+		r, err := p.Run(ctx, plutilPath, []string{"-extract", key, "raw", "-o", "-", filepath.Join(contents, "Info.plist")}, p.env())
+		if err != nil {
+			return ""
+		}
+		if r.Exit != 0 {
+			continue
+		}
+		if id := strings.TrimSpace(string(r.Stdout)); preferencesDomain.MatchString(id) {
+			return id
+		}
+		return ""
+	}
+	return ""
 }
 
 // Refresh updates Homebrew's own index, so Installed sees new versions. It

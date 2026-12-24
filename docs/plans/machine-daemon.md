@@ -174,6 +174,9 @@ flowchart LR
   upgrade policy below, before its signer is checked. For any other outdated
   package `why` names what stops it, when Machine knows: `pinned`, `tap`,
   `no_checksum`, `extra_steps` or `owner`.
+  `sparkle_id` is set on an app that updates itself with Sparkle and that
+  Machine can upgrade instead: the preferences domain a configuration profile
+  has to name to turn that updater off.
 - Upgrading one formula uses `plan` and `apply` with a catalog row that
   declares the option `upgrade`. It keeps the saved plan and the receipt of an
   install, plans nothing when the formula is already current, and is refused
