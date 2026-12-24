@@ -236,6 +236,13 @@ func TestApplyWithProviderUpgradesACaskByToken(t *testing.T) {
 	if len(rec.req.Options) != 2 || rec.req.Options["cask"] != "cursor" || rec.req.Options["action"] != "upgrade" {
 		t.Fatalf("options %#v", rec.req.Options)
 	}
+	fresh := Item{Name: "cursor", Provider: "brew", Cask: "cursor", Options: []string{"install"}}
+	if err := applyWithProvider(context.Background(), fresh, "install", "global", t.TempDir(), rec); err != nil || rec.req.Options["action"] != "install" {
+		t.Fatalf("install %v %#v", err, rec.req.Options)
+	}
+	if err := applyWithProvider(context.Background(), fresh, "upgrade", "global", t.TempDir(), nil); !errors.Is(err, errCaskFields) {
+		t.Fatal(err)
+	}
 	// The same row can't install, and a row with trust fields can't drop them.
 	if err := applyWithProvider(context.Background(), item, "", "global", t.TempDir(), nil); !errors.Is(err, errCaskFields) {
 		t.Fatal(err)

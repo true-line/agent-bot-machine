@@ -28,6 +28,8 @@ type Package struct {
 	Requested bool `json:"requested"`
 	// Upgradable reports that Machine itself can upgrade it now.
 	Upgradable bool `json:"upgradable"`
+	// Why says what stops the upgrade of an outdated package.
+	Why string `json:"why,omitempty"`
 }
 
 const maxDesc = 160
@@ -78,23 +80,35 @@ func (p *Provider) Installed(ctx context.Context) ([]Package, error) {
 			continue
 		}
 		last := f.Installed[len(f.Installed)-1]
+		why := ""
+		switch {
+		case !f.Outdated:
+		case f.Pinned:
+			why = WhyPinned
+		case f.Tap != CoreTap:
+			why = WhyTap
+		}
 		out = append(out, Package{
 			Name: f.Name, Kind: "formula", Desc: clip(f.Desc, maxDesc), Tap: f.Tap,
 			Version: last.Version, Latest: f.stable(), Outdated: f.Outdated, Pinned: f.Pinned,
 			Requested:  last.OnRequest,
-			Upgradable: f.Outdated && !f.Pinned && f.Tap == CoreTap && formulaName.MatchString(f.Name),
+			Upgradable: f.Outdated && why == "" && formulaName.MatchString(f.Name), Why: why,
 		})
 	}
+	appDir, err := p.resolveAppDir("global")
+	if err != nil {
+		return nil, err
+	}
 	for _, c := range doc.Casks {
-		upgradable := false
+		upgradable, why := false, ""
 		if c.Outdated && c.installedVersion() != "" {
-			_, err := p.caskUpgradable(&c.caskInfo, "/Applications")
-			upgradable = err == nil
+			_, err := p.caskUpgradable(&c.caskInfo, appDir)
+			upgradable, why = err == nil, refusalWhy(err)
 		}
 		out = append(out, Package{
 			Name: c.Token, Kind: "cask", Desc: clip(c.Desc, maxDesc), Tap: c.Tap,
 			Version: c.installedVersion(), Latest: c.Version, Outdated: c.Outdated, Pinned: c.Pinned, Requested: true,
-			Upgradable: upgradable,
+			Upgradable: upgradable, Why: why,
 		})
 	}
 	return out, nil

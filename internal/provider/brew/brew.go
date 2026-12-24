@@ -173,7 +173,7 @@ func (p *Provider) Plan(ctx context.Context, r Request) (*Resolution, error) {
 	}
 	if cask != "" {
 		if r.Options["action"] != "" {
-			return p.planCaskUpgrade(ctx, r)
+			return p.planCaskAction(ctx, r)
 		}
 		return p.planCask(ctx, r)
 	}
@@ -232,6 +232,10 @@ func (p *Provider) Plan(ctx context.Context, r Request) (*Resolution, error) {
 // cask that is already installed instead of installing a missing one.
 const ActionUpgrade = "upgrade"
 
+// ActionInstall is the "action" option of a cask row that names no signer: it
+// installs a missing cask under the limits of a cask upgrade.
+const ActionInstall = "install"
+
 // planUpgrade plans one brew upgrade. A formula that is already current
 // plans no operation.
 func (p *Provider) planUpgrade(r Request, info *formulaInfo, res *Resolution) (*Resolution, error) {
@@ -262,6 +266,8 @@ type caskOptions struct {
 	homepageHosts   []string
 	allowRollingURL bool
 	appDir          string
+	// fresh marks a first install that names no signer.
+	fresh bool
 }
 
 var knownCaskOptions = map[string]bool{
@@ -479,7 +485,7 @@ func (p *Provider) readCask(ctx context.Context, token string) (*caskInfo, error
 		return nil, err
 	}
 	if r.Exit != 0 {
-		return nil, fmt.Errorf("%w: brew info %s exited %d: %s", ErrCaskRefused, token, r.Exit, firstLine(r.Stderr, r.Stdout))
+		return nil, fmt.Errorf("%w: brew info %s exited %d: %s", ErrCaskRefused, token, r.Exit, errorLine(r.Stderr, r.Stdout))
 	}
 	var doc struct {
 		Casks []caskInfo `json:"casks"`
@@ -625,7 +631,7 @@ func (p *Provider) info(ctx context.Context, formula string) (*formulaInfo, erro
 		return nil, err
 	}
 	if r.Exit != 0 {
-		return nil, fmt.Errorf("%w: brew info %s exited %d: %s", ErrUnsupported, formula, r.Exit, firstLine(r.Stderr, r.Stdout))
+		return nil, fmt.Errorf("%w: brew info %s exited %d: %s", ErrUnsupported, formula, r.Exit, errorLine(r.Stderr, r.Stdout))
 	}
 	var doc struct {
 		Formulae []formulaInfo `json:"formulae"`
@@ -714,6 +720,9 @@ func (p *Provider) Step(op plan.Operation) (execute.Step, error) {
 		if !formulaName.MatchString(c) || v == "" || appdir == "" || !isAbsPath(appdir) || len(op.Params) != 3 {
 			return nil, fmt.Errorf("%w: operation %s", ErrUnsupported, op.ID)
 		}
+		if pc := p.plannedCask; pc != nil && pc.fresh && pc.cask == c && pc.appDir == appdir {
+			return &caskStep{p: p, cask: c, version: v, appdir: appdir, appName: pc.appName, fresh: true}, nil
+		}
 		appName, teamID, allowRolling := p.AppName, p.TeamID, p.AllowRollingURL
 		if p.plannedCask != nil && p.plannedCask.cask == c {
 			appName = p.plannedCask.appName
@@ -796,6 +805,8 @@ type caskStep struct {
 	allowRolling bool
 	// upgrade replaces the installed app instead of installing a missing one.
 	upgrade bool
+	// fresh installs a cask that names no signer: any notarized one will do.
+	fresh bool
 }
 
 func (s *caskStep) Apply(ctx context.Context) (execute.Evidence, error) {
@@ -808,7 +819,7 @@ func (s *caskStep) Apply(ctx context.Context) (execute.Evidence, error) {
 	}
 	ev := execute.Evidence{"command": "brew install --cask " + s.cask + " --appdir=" + s.appdir, "exit": r.Exit}
 	if r.Exit != 0 {
-		return ev, fmt.Errorf("brew install exited %d: %s", r.Exit, firstLine(r.Stderr, r.Stdout))
+		return ev, fmt.Errorf("brew install exited %d: %s", r.Exit, errorLine(r.Stderr, r.Stdout))
 	}
 	return ev, nil
 }
@@ -840,12 +851,22 @@ func (s *caskStep) Verify(ctx context.Context) (execute.Evidence, error) {
 	if !matched {
 		return ev, fmt.Errorf("%s %s was planned but %v is installed", s.cask, s.version, fields[1:])
 	}
+	if (s.upgrade || s.fresh) && s.appName == "" {
+		ev["version"] = s.version
+		return ev, nil
+	}
 	bundle := filepath.Join(s.appdir, s.appName)
 	fi, err := os.Stat(bundle)
 	if err != nil || !fi.IsDir() {
 		return ev, fmt.Errorf("expected app bundle %s missing at %s", s.appName, bundle)
 	}
-	if err := codesign.VerifyWithEnv(ctx, s.p.Run, s.p.env(), bundle, s.teamID, s.allowRolling); err != nil {
+	if s.fresh {
+		team, err := s.p.notarizedSigner(ctx, bundle)
+		if err != nil {
+			return ev, s.undoInstall(ctx, err)
+		}
+		s.teamID = team
+	} else if err := codesign.VerifyWithEnv(ctx, s.p.Run, s.p.env(), bundle, s.teamID, s.allowRolling); err != nil {
 		return ev, fmt.Errorf("%w: %v", ErrSignatureRejected, err)
 	}
 	ev["version"] = s.version

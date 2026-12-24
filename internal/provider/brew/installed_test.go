@@ -62,8 +62,8 @@ func TestInstalledListsFormulaeAndCasks(t *testing.T) {
 	want := []Package{
 		{Name: "jq", Kind: "formula", Desc: "JSON processor", Tap: "homebrew/core", Version: "1.7", Latest: "1.8.1_1", Outdated: true, Requested: true, Upgradable: true},
 		{Name: "oniguruma", Kind: "formula", Desc: "Regex", Tap: "homebrew/core", Version: "6.9.10", Latest: "6.9.10"},
-		{Name: "tool", Kind: "formula", Desc: "Tapped", Tap: "example/tap", Version: "1", Latest: "2", Outdated: true, Requested: true},
-		{Name: "firefox", Kind: "cask", Desc: "Browser", Tap: "homebrew/cask", Version: "140.0", Latest: "141.0", Outdated: true, Requested: true},
+		{Name: "tool", Kind: "formula", Desc: "Tapped", Tap: "example/tap", Version: "1", Latest: "2", Outdated: true, Requested: true, Why: WhyTap},
+		{Name: "firefox", Kind: "cask", Desc: "Browser", Tap: "homebrew/cask", Version: "140.0", Latest: "141.0", Outdated: true, Requested: true, Why: WhyNoChecksum},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %#v", got)
