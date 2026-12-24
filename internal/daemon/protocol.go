@@ -158,10 +158,34 @@ type Gate struct {
 	Dir     string
 	PeerUID int
 	Now     func() time.Time
-	seen    map[string]struct{}
+	// seen holds the nonce of each accepted request until its timestamp is
+	// too old to be accepted again.
+	seen map[string]time.Time
 }
 
+// verify remembers only accepted requests. Any local process can sign with a
+// key of its own, so remembering refused ones would let it fill the memory.
 func (g *Gate) verify(peerUID int, raw []byte) (Request, string, string) {
+	now := time.Now()
+	if g.Now != nil {
+		now = g.Now()
+	}
+	req, id, msg := g.check(peerUID, raw, now)
+	if id == "" {
+		if g.seen == nil {
+			g.seen = map[string]time.Time{}
+		}
+		for nonce, until := range g.seen {
+			if now.After(until) {
+				delete(g.seen, nonce)
+			}
+		}
+		g.seen[req.Nonce] = time.Unix(req.Timestamp, 0).Add(timestampSkew)
+	}
+	return req, id, msg
+}
+
+func (g *Gate) check(peerUID int, raw []byte, now time.Time) (Request, string, string) {
 	var req Request
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
@@ -182,10 +206,6 @@ func (g *Gate) verify(peerUID int, raw []byte) (Request, string, string) {
 	if err != nil || !ed25519.Verify(ed25519.PublicKey(pub), canonical(req), sig) {
 		return req, diag.DaemonTampered, "request signature does not match"
 	}
-	now := time.Now()
-	if g.Now != nil {
-		now = g.Now()
-	}
 	when := time.Unix(req.Timestamp, 0)
 	if when.Before(now.Add(-timestampSkew)) || when.After(now.Add(timestampSkew)) {
 		return req, diag.DaemonStale, "request timestamp is outside the allowed window"
@@ -193,13 +213,9 @@ func (g *Gate) verify(peerUID int, raw []byte) (Request, string, string) {
 	if req.Nonce == "" {
 		return req, diag.DaemonReplay, "request nonce is missing"
 	}
-	if g.seen == nil {
-		g.seen = map[string]struct{}{}
-	}
 	if _, ok := g.seen[req.Nonce]; ok {
 		return req, diag.DaemonReplay, "request nonce was already used"
 	}
-	g.seen[req.Nonce] = struct{}{}
 	if !knownVerb(req.Verb) {
 		return req, diag.DaemonVerbUnknown, "verb is not one of status, receipts, plan, apply, update, catalog, defaults, relaunch, packages, members-plans, hq-service-recovery, hq-service-upgrade, harness-account-provision, soul-runner-provision, soul-bridge-provision, harness-launch-install, harness-launch-retire, hq-device, approve-members, bootstrap"
 	}

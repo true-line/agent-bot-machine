@@ -11,6 +11,8 @@ mm=$prefix/bin/managed-machine
 tap=true-line/agent-bot-machine
 label=dev.qwts.agent-machine
 hq=ai.true-line.agent-bot-hq-core
+session=ai.true-line.agent-bot-hq-session
+desktop="$(stat -f %u /dev/console)"
 hq_code='/Library/Application Support/agent-bot-hq'
 work="$(mktemp -d)"
 trap 'sudo launchctl print system/$label 2>/dev/null | head -40 || true; rm -rf "$work"' EXIT
@@ -37,6 +39,7 @@ snapshot() {
     } | sort -u > "$1"
 }
 compare() {
+    if sudo launchctl print "gui/$desktop/$session" >/dev/null 2>&1; then fail 'the login helper still runs'; fi
     if trusted; then fail 'Homebrew still trusts the tap'; fi
     comm -13 "$work/before" "$1" > "$work/new"
     # Anything that names Machine, HQ or keyd is ours.
@@ -62,6 +65,21 @@ running() { sudo launchctl print "system/$label" > "$work/job" && grep -q 'state
 # install.sh trusts the tap by its public URL where Homebrew asks for that.
 if "$brew" commands --quiet | grep -qx trust; then has_trust=true; else has_trust=false; fi
 trusted() { { grep -rl true-line/agent-bot-machine "$HOME/.homebrew" "${XDG_CONFIG_HOME:-$HOME/.config}/homebrew" 2>/dev/null || true; } | grep .; }
+# Once HQ is paired, Machine answers HQ's account and disconnects unrelated
+# ones, also after it restarts, and when HQ's account is created again.
+check_channel() {
+    local key
+    answers() { (cd / && printf '{}\n' | sudo -u "$1" /usr/bin/nc -U "$prefix/var/agent-machine/daemon.sock" 2>/dev/null) | grep -q MM_DAEMON; }
+    answers nobody || fail 'found no answer to compare with before pairing'
+    key="$(openssl rand -hex 32)"
+    "$mm" daemon pair --client agent-daemon --enroll "$key" \
+        --fingerprint "$(printf %s "$key" | xxd -r -p | shasum -a 256 | cut -d' ' -f1)" --json
+    answers _agent-bot-hq || fail 'Machine does not answer the paired account'
+    if answers nobody; then fail 'Machine answers an unrelated account'; fi
+    sudo launchctl kickstart -k "system/$label"
+    wait_for answers _agent-bot-hq
+    if answers nobody; then fail 'Machine answers an unrelated account after a restart'; fi
+}
 install_all() {
     if [[ "$has_trust" == true ]]; then
         "$brew" trust https://github.com/true-line/agent-bot-machine.git
@@ -74,6 +92,7 @@ install_all() {
     wait_for test -S "$prefix/var/agent-machine/daemon.sock"
     plan="$("$mm" members plan --json | jq -r '.. | .plan_id? // empty' | head -1)"
     sudo "$mm" members apply "$plan" --admin --json
+    check_channel
     printf 'file secret' | "$mm" secret put ci-file --store file
     printf 'keychain secret' | "$mm" secret put ci-keychain --store keychain
     # Stands in for "agent-bot-hq service install": same paths and account.
@@ -89,6 +108,18 @@ install_all() {
 </dict></plist>
 PLIST
     sudo launchctl bootstrap system "/Library/LaunchDaemons/$hq.plist"
+    # HQ's login helper, loaded for whoever is signed in to the desktop.
+    sudo mkdir -p /var/agent-bot-hq-session
+    sudo tee "/Library/LaunchAgents/$session.plist" >/dev/null <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>$session</string>
+<key>ProgramArguments</key><array><string>/bin/sleep</string><string>100000</string></array>
+<key>RunAtLoad</key><true/>
+</dict></plist>
+PLIST
+    sudo launchctl bootstrap "gui/$desktop" "/Library/LaunchAgents/$session.plist"
     sudo -u _agent-bot-hq defaults read -g AppleLocale >/dev/null 2>&1 || true
 }
 
