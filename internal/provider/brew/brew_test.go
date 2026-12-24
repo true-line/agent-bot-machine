@@ -59,7 +59,7 @@ func (f *fakeBrew) run(_ context.Context, path string, args, env []string) (Resu
 		name := args[3]
 		st, ok := f.stable[name]
 		if !ok {
-			return Result{Exit: 1, Stderr: []byte("Error: No available formula with the name \"" + name + "\".\n")}, nil
+			return Result{Exit: 1, Stderr: []byte("Warning: a tap is not trusted\nError: No available formula with the name \"" + name + "\".\n")}, nil
 		}
 		inst := "[]"
 		if v, ok := f.installed[name]; ok {
@@ -70,7 +70,7 @@ func (f *fakeBrew) run(_ context.Context, path string, args, env []string) (Resu
 		token := args[3]
 		raw, ok := f.caskJSON[token]
 		if !ok {
-			return Result{Exit: 1, Stderr: []byte("Error: Cask '" + token + "' is unavailable.\n")}, nil
+			return Result{Exit: 1, Stderr: []byte("Warning: a tap is not trusted\nError: Cask '" + token + "' is unavailable.\n")}, nil
 		}
 		return Result{Stdout: raw}, nil
 	case len(args) == 3 && args[0] == "install" && args[1] == "--formula":
@@ -572,6 +572,18 @@ func TestCaskInstalledAndOccupied(t *testing.T) {
 			t.Fatalf("occupied by file: got %v, want ErrOccupied", err)
 		}
 	})
+}
+
+// HQ reads these errors to tell a formula from an app, so a warning that brew
+// prints first must not hide them.
+func TestUnknownNamesReportBrewsError(t *testing.T) {
+	p, _ := fixture(t)
+	if _, err := p.info(context.Background(), "nope"); err == nil || !strings.Contains(err.Error(), `No available formula with the name "nope"`) {
+		t.Errorf("formula: %v", err)
+	}
+	if _, err := p.readCask(context.Background(), "nope"); err == nil || !strings.Contains(err.Error(), "Cask 'nope' is unavailable") {
+		t.Errorf("cask: %v", err)
+	}
 }
 
 func TestCaskPolicyAndArtifactRefusals(t *testing.T) {

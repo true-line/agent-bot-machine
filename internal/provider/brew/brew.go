@@ -485,7 +485,7 @@ func (p *Provider) readCask(ctx context.Context, token string) (*caskInfo, error
 		return nil, err
 	}
 	if r.Exit != 0 {
-		return nil, fmt.Errorf("%w: brew info %s exited %d: %s", ErrCaskRefused, token, r.Exit, firstLine(r.Stderr, r.Stdout))
+		return nil, fmt.Errorf("%w: brew info %s exited %d: %s", ErrCaskRefused, token, r.Exit, errorLine(r.Stderr, r.Stdout))
 	}
 	var doc struct {
 		Casks []caskInfo `json:"casks"`
@@ -631,7 +631,7 @@ func (p *Provider) info(ctx context.Context, formula string) (*formulaInfo, erro
 		return nil, err
 	}
 	if r.Exit != 0 {
-		return nil, fmt.Errorf("%w: brew info %s exited %d: %s", ErrUnsupported, formula, r.Exit, firstLine(r.Stderr, r.Stdout))
+		return nil, fmt.Errorf("%w: brew info %s exited %d: %s", ErrUnsupported, formula, r.Exit, errorLine(r.Stderr, r.Stdout))
 	}
 	var doc struct {
 		Formulae []formulaInfo `json:"formulae"`
