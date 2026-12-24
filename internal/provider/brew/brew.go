@@ -75,6 +75,8 @@ type Provider struct {
 	// Writable and Owned report on the prefix and appdir; nil uses the OS checks.
 	Writable func(path string) bool
 	Owned    func(path string) bool
+	// Processes returns the path of every running executable; nil asks the OS.
+	Processes func() ([]string, error)
 
 	plannedCask *caskOptions
 }
@@ -236,6 +238,10 @@ const ActionUpgrade = "upgrade"
 // installs a missing cask under the limits of a cask upgrade.
 const ActionInstall = "install"
 
+// ActionUpgradeClosed is the "action" option of a cask row for an upgrade
+// that nobody is waiting for: it is refused while the app is open.
+const ActionUpgradeClosed = "upgrade_closed"
+
 // planUpgrade plans one brew upgrade. A formula that is already current
 // plans no operation.
 func (p *Provider) planUpgrade(r Request, info *formulaInfo, res *Resolution) (*Resolution, error) {
@@ -268,6 +274,8 @@ type caskOptions struct {
 	appDir          string
 	// fresh marks a first install that names no signer.
 	fresh bool
+	// unlessOpen marks an upgrade that waits until the app is closed.
+	unlessOpen bool
 }
 
 var knownCaskOptions = map[string]bool{
@@ -805,6 +813,8 @@ type caskStep struct {
 	allowRolling bool
 	// upgrade replaces the installed app instead of installing a missing one.
 	upgrade bool
+	// unlessOpen refuses the upgrade while the app is open.
+	unlessOpen bool
 	// fresh installs a cask that names no signer: any notarized one will do.
 	fresh bool
 }

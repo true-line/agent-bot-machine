@@ -195,6 +195,10 @@ flowchart LR
   digest is pinned, as a formula's is. A new signer is
   reported as a failure after the swap. `internal/provider/brew` tests replay
   each refusal, and HQ's macOS check upgrades a real app through the service.
+- The single option `upgrade_closed` is the same upgrade for one that nobody
+  is waiting for. Machine downloads it, then refuses with "the app is open"
+  while a process of any account runs from the app, because Homebrew would
+  quit it.
 - Installing one missing cask uses the same kind of row with the single
   option `install`, under the same limits. There is no earlier signer, so a
   new app must have a Developer ID signature that Apple notarized. If it does
