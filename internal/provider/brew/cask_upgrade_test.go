@@ -1,0 +1,228 @@
+package brew
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/qwts/managed-machine/internal/provider"
+	"github.com/qwts/managed-machine/internal/provider/codesign"
+)
+
+// caskMac is a prefix with one installed app. upgrade is what brew upgrade
+// does to it.
+type caskMac struct {
+	info, version, team string
+	badSig              bool
+	upgrade             func(*caskMac) Result
+	calls               []string
+}
+
+func (m *caskMac) run(_ context.Context, path string, args, _ []string) (Result, error) {
+	switch path {
+	case codesign.CodesignPath:
+		if args[0] == "-dv" {
+			return Result{Stderr: []byte("Authority=Developer ID Application: X (" + m.team + ")\nTeamIdentifier=" + m.team + "\n")}, nil
+		}
+		if m.badSig {
+			return Result{Exit: 1}, nil
+		}
+		return Result{}, nil
+	case codesign.SpctlPath:
+		return Result{Exit: 3}, nil
+	}
+	call := strings.Join(args, " ")
+	m.calls = append(m.calls, call)
+	switch call {
+	case "--version":
+		return Result{Stdout: []byte("Homebrew 5.0.0\n")}, nil
+	case "info --json=v2 --cask demo":
+		return Result{Stdout: []byte(`{"casks":[` + m.info + `]}`)}, nil
+	case "upgrade --cask demo":
+		return m.upgrade(m), nil
+	case "list --cask --versions demo":
+		return Result{Stdout: []byte("demo " + m.version + "\n")}, nil
+	}
+	return Result{Exit: 1, Stderr: []byte("Error: unexpected " + call)}, nil
+}
+
+const demoCask = `{"token":"demo","tap":"homebrew/cask","url":"https://dl.example.invalid/d.zip","version":"2.0","installed":"1.0","outdated":true,` +
+	`"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",` +
+	`"artifacts":[{"uninstall":[{"quit":"com.example.demo"}]},{"app":["Demo.app"],"target":"/Applications/Demo.app"},{"zap":[{"trash":"~/x"}]}]}`
+
+const demoReceipt = `{"uninstall_flight_blocks":false,"uninstall_artifacts":[{"uninstall":[{"quit":"com.example.demo"}]},{"app":["Demo.app"]},{"zap":[{"trash":"~/x"}]}]}`
+
+// saveCask writes what Homebrew keeps about the installed version.
+func saveCask(t *testing.T, prefix, receipt, file string) {
+	t.Helper()
+	meta := filepath.Join(prefix, "Caskroom", "demo", ".metadata")
+	casks := filepath.Join(meta, "1.0", "20260101000000.000", "Casks")
+	if err := os.MkdirAll(casks, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, body := range map[string]string{filepath.Join(meta, "INSTALL_RECEIPT.json"): receipt, filepath.Join(casks, "demo.json"): file} {
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func demoMac(t *testing.T) (*Provider, *caskMac) {
+	t.Helper()
+	prefix, apps := t.TempDir(), t.TempDir()
+	for _, d := range []string{filepath.Join(prefix, "bin"), filepath.Join(apps, "Demo.app")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(prefix, "bin", "brew"), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	saveCask(t, prefix, demoReceipt, demoCask)
+	m := &caskMac{info: demoCask, version: "1.0", team: "AAAAAAAAAA", upgrade: func(m *caskMac) Result {
+		m.version = "2.0"
+		return Result{}
+	}}
+	yes := func(string) bool { return true }
+	return &Provider{Prefix: prefix, AppDir: apps, Run: m.run, Writable: yes, Owned: yes}, m
+}
+
+func demoRequest() Request {
+	return Request{Software: "demo", Target: "global", Options: map[string]string{"cask": "demo", "action": "upgrade"}}
+}
+
+func upgradeDemo(t *testing.T, p *Provider) error {
+	t.Helper()
+	res, err := p.Plan(context.Background(), demoRequest())
+	if err != nil || len(res.Operations) != 1 {
+		t.Fatalf("plan %#v %v", res, err)
+	}
+	step, err := p.Step(res.Operations[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := step.Apply(context.Background()); err != nil {
+		return err
+	}
+	_, err = step.Verify(context.Background())
+	return err
+}
+
+func TestCaskUpgradeKeepsTheSigner(t *testing.T) {
+	p, _ := demoMac(t)
+	if err := upgradeDemo(t, p); err != nil {
+		t.Fatal(err)
+	}
+	p, m := demoMac(t)
+	m.upgrade = func(m *caskMac) Result {
+		m.version, m.team = "2.0", "BBBBBBBBBB"
+		return Result{}
+	}
+	if err := upgradeDemo(t, p); !errors.Is(err, provider.ErrSignatureRejected) {
+		t.Fatalf("a new signer was accepted: %v", err)
+	}
+	p, m = demoMac(t)
+	m.upgrade = func(*caskMac) Result { return Result{} }
+	if err := upgradeDemo(t, p); err == nil {
+		t.Fatal("an upgrade that left the old version was accepted")
+	}
+	p, m = demoMac(t)
+	m.upgrade = func(*caskMac) Result {
+		return Result{Exit: 1, Stderr: []byte("Warning: x\nError: demo: Operation not permitted\n")}
+	}
+	if err := upgradeDemo(t, p); err == nil || !strings.Contains(err.Error(), "Operation not permitted") {
+		t.Fatalf("brew's error was lost: %v", err)
+	}
+}
+
+func TestCaskUpgradeRefusals(t *testing.T) {
+	swap := func(old, new string) func(*testing.T, *Provider, *caskMac) {
+		return func(t *testing.T, _ *Provider, m *caskMac) {
+			if !strings.Contains(m.info, old) {
+				t.Fatalf("no %s", old)
+			}
+			m.info = strings.Replace(m.info, old, new, 1)
+		}
+	}
+	for name, change := range map[string]func(*testing.T, *Provider, *caskMac){
+		"other tap":          swap("homebrew/cask", "example/tap"),
+		"no digest":          swap(strings.Repeat("a", 64), "no_check"),
+		"plain http":         swap("https://", "http://"),
+		"pinned":             swap(`"outdated":true`, `"outdated":true,"pinned":true`),
+		"not installed":      swap(`"installed":"1.0"`, `"installed":null`),
+		"pkg":                swap(`{"app":["Demo.app"],"target":"/Applications/Demo.app"}`, `{"pkg":["Demo.pkg"]}`),
+		"two apps":           swap(`{"zap"`, `{"app":["Other.app"]},{"zap"`),
+		"no app":             swap(`{"app":["Demo.app"],"target":"/Applications/Demo.app"},`, ``),
+		"renamed app":        swap(`"/Applications/Demo.app"`, `"/Applications/Else.app"`),
+		"uninstall script":   swap(`{"quit":"com.example.demo"}`, `{"quit":"com.example.demo"},{"script":{"executable":"u.sh","sudo":true}}`),
+		"launchctl":          swap(`"quit":"com.example.demo"`, `"launchctl":"com.example.demo"`),
+		"cask dependency":    swap(`"sha256"`, `"depends_on":{"cask":["other"]},"sha256"`),
+		"formula dependency": swap(`"sha256"`, `"depends_on":{"macos":{},"formula":["jq"]},"sha256"`),
+		"old version runs a script": func(t *testing.T, p *Provider, _ *caskMac) {
+			saveCask(t, p.Prefix, strings.Replace(demoReceipt, `"quit":"com.example.demo"`, `"script":"u.sh"`, 1), demoCask)
+		},
+		"old version has flight blocks": func(t *testing.T, p *Provider, _ *caskMac) {
+			saveCask(t, p.Prefix, strings.Replace(demoReceipt, "false", "true", 1), demoCask)
+		},
+		"old version is another app": func(t *testing.T, p *Provider, _ *caskMac) {
+			saveCask(t, p.Prefix, strings.Replace(demoReceipt, "Demo.app", "Old.app", 1), `{}`)
+		},
+		"saved cask file disagrees": func(t *testing.T, p *Provider, _ *caskMac) {
+			saveCask(t, p.Prefix, demoReceipt, strings.Replace(demoCask, `"quit"`, `"delete"`, 1))
+		},
+		"saved cask file is Ruby": func(t *testing.T, p *Provider, _ *caskMac) {
+			dir := filepath.Join(p.Prefix, "Caskroom", "demo", ".metadata", "1.0", "20260101000000.000", "Casks")
+			if err := os.Rename(filepath.Join(dir, "demo.json"), filepath.Join(dir, "demo.rb")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"no receipt": func(t *testing.T, p *Provider, _ *caskMac) {
+			if err := os.Remove(filepath.Join(p.Prefix, "Caskroom", "demo", ".metadata", "INSTALL_RECEIPT.json")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"broken signature": func(_ *testing.T, _ *Provider, m *caskMac) { m.badSig = true },
+		"unsigned":         func(_ *testing.T, _ *Provider, m *caskMac) { m.team = "not set" },
+		"app is missing": func(t *testing.T, p *Provider, _ *caskMac) {
+			if err := os.Remove(filepath.Join(p.AppDir, "Demo.app")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"appdir not writable": func(_ *testing.T, p *Provider, _ *caskMac) {
+			p.Writable = func(path string) bool { return path != p.AppDir }
+		},
+	} {
+		p, m := demoMac(t)
+		change(t, p, m)
+		if res, err := p.Plan(context.Background(), demoRequest()); err == nil {
+			t.Errorf("%s: planned %#v", name, res)
+		}
+	}
+	p, m := demoMac(t)
+	m.info = strings.Replace(m.info, `"outdated":true`, `"outdated":false`, 1)
+	if res, err := p.Plan(context.Background(), demoRequest()); err != nil || !res.Installed || len(res.Operations) != 0 {
+		t.Fatalf("a current app: %#v %v", res, err)
+	}
+	for _, opts := range []map[string]string{
+		{"cask": "demo", "action": "reinstall"},
+		{"cask": "demo", "action": "upgrade", "team_id": "AAAAAAAAAA"},
+		{"cask": "../demo", "action": "upgrade"},
+	} {
+		if _, err := p.Plan(context.Background(), Request{Software: "demo", Target: "global", Options: opts}); !errors.Is(err, provider.ErrUnsupported) {
+			t.Errorf("%v: %v", opts, err)
+		}
+	}
+}
+
+func TestInstalledMarksUpgradableCasks(t *testing.T) {
+	pkg := strings.Replace(strings.Replace(demoCask, `"demo"`, `"other"`, 1), `{"app":["Demo.app"],"target":"/Applications/Demo.app"}`, `{"pkg":["Demo.pkg"]}`, 1)
+	p, _ := scriptedProvider(t, map[string]Result{"info --json=v2 --installed": {Stdout: []byte(`{"casks":[` + demoCask + `,` + pkg + `]}`)}})
+	saveCask(t, p.Prefix, demoReceipt, `{}`)
+	got, err := p.Installed(context.Background())
+	if err != nil || len(got) != 2 || !got[0].Upgradable || got[1].Upgradable || !got[1].Outdated {
+		t.Fatalf("%#v %v", got, err)
+	}
+}

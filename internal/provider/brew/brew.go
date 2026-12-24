@@ -172,6 +172,9 @@ func (p *Provider) Plan(ctx context.Context, r Request) (*Resolution, error) {
 		return nil, fmt.Errorf("%w: recipe cannot name both formula and cask", ErrUnsupported)
 	}
 	if cask != "" {
+		if r.Options["action"] != "" {
+			return p.planCaskUpgrade(ctx, r)
+		}
 		return p.planCask(ctx, r)
 	}
 	upgrade := r.Options["action"] == ActionUpgrade
@@ -225,8 +228,8 @@ func (p *Provider) Plan(ctx context.Context, r Request) (*Resolution, error) {
 	return res, nil
 }
 
-// ActionUpgrade is the "action" recipe option that upgrades a formula that
-// is already installed instead of installing a missing one.
+// ActionUpgrade is the "action" recipe option that upgrades a formula or
+// cask that is already installed instead of installing a missing one.
 const ActionUpgrade = "upgrade"
 
 // planUpgrade plans one brew upgrade. A formula that is already current
@@ -435,6 +438,9 @@ type caskInfo struct {
 	Version   string                       `json:"version"`
 	SHA256    string                       `json:"sha256"`
 	Installed json.RawMessage              `json:"installed"`
+	Outdated  bool                         `json:"outdated"`
+	Pinned    bool                         `json:"pinned"`
+	DependsOn map[string]json.RawMessage   `json:"depends_on"`
 	Artifacts []map[string]json.RawMessage `json:"artifacts"`
 }
 
@@ -456,27 +462,35 @@ func (c *caskInfo) installedVersion() string {
 }
 
 func (p *Provider) caskInfo(ctx context.Context, opts *caskOptions) (*caskInfo, error) {
-	r, err := p.run(ctx, "info", "--json=v2", "--cask", opts.cask)
+	info, err := p.readCask(ctx, opts.cask)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifyCaskSource(opts, info); err != nil {
+		return nil, err
+	}
+	return info, nil
+}
+
+// readCask is what brew info says about one cask, before any policy check.
+func (p *Provider) readCask(ctx context.Context, token string) (*caskInfo, error) {
+	r, err := p.run(ctx, "info", "--json=v2", "--cask", token)
 	if err != nil {
 		return nil, err
 	}
 	if r.Exit != 0 {
-		return nil, fmt.Errorf("%w: brew info %s exited %d: %s", ErrCaskRefused, opts.cask, r.Exit, firstLine(r.Stderr, r.Stdout))
+		return nil, fmt.Errorf("%w: brew info %s exited %d: %s", ErrCaskRefused, token, r.Exit, firstLine(r.Stderr, r.Stdout))
 	}
 	var doc struct {
 		Casks []caskInfo `json:"casks"`
 	}
 	if err := json.Unmarshal(r.Stdout, &doc); err != nil {
-		return nil, fmt.Errorf("brew info %s: %v", opts.cask, err)
+		return nil, fmt.Errorf("brew info %s: %v", token, err)
 	}
-	if len(doc.Casks) != 1 || doc.Casks[0].Token != opts.cask {
-		return nil, fmt.Errorf("%w: brew info %s did not describe exactly that cask", ErrCaskRefused, opts.cask)
+	if len(doc.Casks) != 1 || doc.Casks[0].Token != token {
+		return nil, fmt.Errorf("%w: brew info %s did not describe exactly that cask", ErrCaskRefused, token)
 	}
-	info := &doc.Casks[0]
-	if err := verifyCaskSource(opts, info); err != nil {
-		return nil, err
-	}
-	return info, nil
+	return &doc.Casks[0], nil
 }
 
 func verifyCaskSource(opts *caskOptions, info *caskInfo) error {
@@ -719,6 +733,9 @@ func (p *Provider) Step(op plan.Operation) (execute.Step, error) {
 			allowRolling: allowRolling,
 		}, nil
 	}
+	if op.Action == ActionUpgrade && op.Params["cask"] != "" {
+		return p.caskUpgradeStep(op)
+	}
 	f, v := op.Params["formula"], op.Params["version"]
 	if !formulaName.MatchString(f) || v == "" || len(op.Params) != 2 {
 		return nil, fmt.Errorf("%w: operation %s", ErrUnsupported, op.ID)
@@ -777,9 +794,14 @@ type caskStep struct {
 	appName      string
 	teamID       string
 	allowRolling bool
+	// upgrade replaces the installed app instead of installing a missing one.
+	upgrade bool
 }
 
 func (s *caskStep) Apply(ctx context.Context) (execute.Evidence, error) {
+	if s.upgrade {
+		return s.applyUpgrade(ctx)
+	}
 	r, err := s.p.run(ctx, "install", "--cask", s.cask, "--appdir="+s.appdir)
 	if err != nil {
 		return nil, err

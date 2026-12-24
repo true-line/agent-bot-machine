@@ -18,7 +18,8 @@ import (
 // prefix, for the packages page of HQ's local UI. option is "list", or
 // "refresh" to update Homebrew's own index first so new versions show.
 // Neither installs, upgrades or removes a package: that stays with plan and
-// apply, where an item's declared "upgrade" option upgrades one formula.
+// apply, where an item's declared "upgrade" option upgrades one formula or
+// app.
 const packagesVerb = "packages"
 
 const (
