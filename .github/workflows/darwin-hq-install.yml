@@ -15,22 +15,8 @@ on:
       - 'tests/fixtures/hq-launchd-install.sh'
       - 'tests/fixtures/harness-transaction/**'
       - 'tests/fixtures/hq-launchd-runtime.c'
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/darwin-hq-install.yml'
-      - 'cmd/managed-machine/**'
-      - 'internal/daemon/**'
-      - 'internal/members/**'
-      - 'keyd/**'
-      - 'scripts/build-darwin-keyd'
-      - 'tests/fixtures/with-keyd-test-keychain.sh'
-      - 'tests/members-apply-macos.test.sh'
-      - 'tests/fixtures/*darwin-hq*'
-      - 'tests/fixtures/darwin-harness-egress.py'
-      - 'tests/fixtures/hq-launchd-install.sh'
-      - 'tests/fixtures/harness-transaction/**'
-      - 'tests/fixtures/hq-launchd-runtime.c'
+  # No main push trigger: pull requests test the merge result. Formula pushes
+  # still call this workflow from homebrew-device-release.yml.
   workflow_call:
     inputs:
       formula_qualification:
@@ -60,6 +46,11 @@ on:
         default: false
 permissions:
   contents: read
+# A new commit on a pull request replaces its older run. Other runs, including
+# calls from the release qualification, are never cancelled.
+concurrency:
+  group: darwin-hq-install-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   uninstall-hq-macos-15:
     name: Uninstall the dedicated HQ service on macOS 15

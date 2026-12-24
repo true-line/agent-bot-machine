@@ -9,32 +9,15 @@ name: Go core
 on:
   # Pull requests always run this workflow so the `Go core required` summary
   # check reports on every PR and can be a required status check. The
-  # `changes` job decides whether the heavy jobs run; the paths it checks
-  # must stay in step with the push paths below.
+  # `changes` job decides whether the heavy jobs run.
   pull_request:
     branches: [main]
+  # Pull requests test the merge result, so main runs this again only for a
+  # release: the version cut and release.yml need a successful main push run
+  # on the commit that changes VERSION.
   push:
     branches: [main]
-    paths:
-      - 'cmd/**'
-      - 'internal/**'
-      - 'keyd/**'
-      - 'go.mod'
-      - 'go.sum'
-      - 'VERSION'
-      - 'LICENSE'
-      - 'Formula/**'
-      - 'install.sh'
-      - 'install-core.sh'
-      - 'install-core.ps1'
-      - '.github/workflows/go-core.yml'
-      - '.github/workflows/sign.yml'
-      - '.github/workflows/release.yml'
-      - '.github/workflows/prepare-release.yml'
-      - '.github/workflows/version-cut.yml'
-      - 'legacy/**'
-      - 'scripts/**'
-      - 'tests/**'
+    paths: [VERSION]
   workflow_dispatch:
   workflow_call:
 
