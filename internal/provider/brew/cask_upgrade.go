@@ -456,12 +456,13 @@ func (s *caskStep) refuseOpen() error {
 	if err != nil {
 		return fmt.Errorf("it is not known whether %s is open: %w", s.cask, err)
 	}
-	room := filepath.Join(s.p.Prefix, "Caskroom", s.cask) + "/"
+	room := filepath.ToSlash(filepath.Join(s.p.Prefix, "Caskroom", s.cask)) + "/"
 	for _, path := range paths {
+		path = filepath.ToSlash(path)
 		open := strings.HasPrefix(path, room)
 		if s.appName != "" {
 			// macOS runs a downloaded app from a random read-only folder at first.
-			open = open || strings.HasPrefix(path, filepath.Join(s.appdir, s.appName)+"/") ||
+			open = open || strings.HasPrefix(path, filepath.ToSlash(filepath.Join(s.appdir, s.appName))+"/") ||
 				strings.Contains(path, "/AppTranslocation/") && strings.Contains(path, "/"+s.appName+"/")
 		}
 		if open {
