@@ -304,10 +304,14 @@ func (p *Provider) caskUpgradable(c *caskInfo, appDir string) (string, error) {
 // to stay with the Developer ID team that signed the installed copy, and a
 // new app needs a signature that Apple has notarized.
 func (p *Provider) planCaskAction(ctx context.Context, r Request) (*Resolution, error) {
-	token := r.Options["cask"]
+	token, action := r.Options["cask"], r.Options["action"]
+	unlessOpen := action == ActionUpgradeClosed
+	if unlessOpen {
+		action = ActionUpgrade
+	}
 	switch {
-	case len(r.Options) != 2 || r.Options["action"] != ActionUpgrade && r.Options["action"] != ActionInstall:
-		return nil, fmt.Errorf("%w: this recipe names a cask and the action %s or %s only", ErrUnsupported, ActionUpgrade, ActionInstall)
+	case len(r.Options) != 2 || action != ActionUpgrade && action != ActionInstall:
+		return nil, fmt.Errorf("%w: this recipe names a cask and the action %s, %s or %s only", ErrUnsupported, ActionUpgrade, ActionUpgradeClosed, ActionInstall)
 	case !formulaName.MatchString(token):
 		return nil, fmt.Errorf("%w: %q is not a cask token", ErrUnsupported, token)
 	case r.Target != "global":
@@ -329,17 +333,17 @@ func (p *Provider) planCaskAction(ctx context.Context, r Request) (*Resolution, 
 		return nil, err
 	}
 	installed := info.installedVersion()
-	if installed == "" && r.Options["action"] == ActionUpgrade {
+	if installed == "" && action == ActionUpgrade {
 		return nil, fmt.Errorf("%w: %s is not installed, so there is nothing to upgrade", ErrUnsupported, token)
 	}
 	res := &Resolution{Package: token, ProviderVersion: ver, Preconditions: []plan.Precondition{
 		{Kind: "software", Subject: Name, Requirement: "present at " + p.Prefix, Observed: ver},
 		{Kind: "privilege", Subject: "homebrew-prefix", Requirement: "writable by the current user", Observed: "writable"},
 	}}
-	if r.Options["action"] == ActionInstall && installed == "" {
+	if action == ActionInstall && installed == "" {
 		return p.planNewCask(r, res, info, appdir)
 	}
-	if r.Options["action"] == ActionInstall || !info.Outdated {
+	if action == ActionInstall || !info.Outdated {
 		res.Installed, res.Version = true, installed
 		return res, nil
 	}
@@ -354,7 +358,7 @@ func (p *Provider) planCaskAction(ctx context.Context, r Request) (*Resolution, 
 	res.Operations = []plan.Operation{{ID: "1", Operation: "software:" + r.Software, Target: r.Target, Action: ActionUpgrade, Provider: Name,
 		Params: map[string]string{"cask": token, "version": info.Version, "appdir": appdir}}}
 	if app == "" {
-		p.plannedCask = &caskOptions{cask: token, appDir: appdir}
+		p.plannedCask = &caskOptions{cask: token, appDir: appdir, unlessOpen: unlessOpen}
 		return res, nil // tools have no signer to keep; the digest is pinned, as for a formula
 	}
 	bundle := filepath.Join(appdir, app)
@@ -368,7 +372,7 @@ func (p *Provider) planCaskAction(ctx context.Context, r Request) (*Resolution, 
 	if !teamIDPattern.MatchString(team) {
 		return nil, fmt.Errorf("%w: the installed app has the Team ID %q", ErrSignatureRejected, team)
 	}
-	p.plannedCask = &caskOptions{cask: token, appName: app, teamID: team, appDir: appdir}
+	p.plannedCask = &caskOptions{cask: token, appName: app, teamID: team, appDir: appdir, unlessOpen: unlessOpen}
 	return res, nil
 }
 
@@ -435,10 +439,58 @@ func (p *Provider) caskUpgradeStep(op plan.Operation) (execute.Step, error) {
 	if c == nil || c.cask != op.Params["cask"] || c.appDir != op.Params["appdir"] || op.Params["version"] == "" || len(op.Params) != 3 {
 		return nil, fmt.Errorf("%w: operation %s", ErrUnsupported, op.ID)
 	}
-	return &caskStep{p: p, cask: c.cask, version: op.Params["version"], appdir: c.appDir, appName: c.appName, teamID: c.teamID, upgrade: true}, nil
+	return &caskStep{p: p, cask: c.cask, version: op.Params["version"], appdir: c.appDir, appName: c.appName, teamID: c.teamID, upgrade: true, unlessOpen: c.unlessOpen}, nil
+}
+
+// errAppOpen refuses an upgrade nobody asked for just now.
+var errAppOpen = errors.New("the app is open")
+
+// refuseOpen returns errAppOpen while a process of any account runs from the
+// app or from the cask's own folder. brew upgrade would quit the app.
+func (s *caskStep) refuseOpen(ctx context.Context) error {
+	r, err := s.p.Run(ctx, "/bin/ps", []string{"-axww", "-o", "comm="}, s.p.env())
+	if err != nil {
+		return err
+	}
+	if r.Exit != 0 || len(r.Stdout) == 0 {
+		return fmt.Errorf("ps exited %d, so it is not known whether %s is open", r.Exit, s.cask)
+	}
+	dirs := []string{filepath.Join(s.p.Prefix, "Caskroom", s.cask) + "/"}
+	if s.appName != "" {
+		dirs = append(dirs, filepath.Join(s.appdir, s.appName)+"/")
+	}
+	for _, line := range strings.Split(string(r.Stdout), "\n") {
+		for _, dir := range dirs {
+			if strings.HasPrefix(line, dir) {
+				return fmt.Errorf("%w: %s", errAppOpen, s.cask)
+			}
+		}
+	}
+	return nil
+}
+
+// fetchClosed downloads the update before the last look at whether the app is
+// open, so that little time is left for someone to open it.
+func (s *caskStep) fetchClosed(ctx context.Context) error {
+	if err := s.refuseOpen(ctx); err != nil {
+		return err
+	}
+	r, err := s.p.run(ctx, "fetch", "--cask", s.cask)
+	if err != nil {
+		return err
+	}
+	if r.Exit != 0 {
+		return fmt.Errorf("brew fetch exited %d: %s", r.Exit, errorLine(r.Stderr, r.Stdout))
+	}
+	return s.refuseOpen(ctx)
 }
 
 func (s *caskStep) applyUpgrade(ctx context.Context) (execute.Evidence, error) {
+	if s.unlessOpen {
+		if err := s.fetchClosed(ctx); err != nil {
+			return nil, err
+		}
+	}
 	r, err := s.p.run(ctx, "upgrade", "--cask", s.cask)
 	if err != nil {
 		return nil, err

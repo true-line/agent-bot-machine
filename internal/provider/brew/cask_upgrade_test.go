@@ -18,12 +18,21 @@ type caskMac struct {
 	info, version, team string
 	apps                string
 	badSig, notarized   bool
-	upgrade             func(*caskMac) Result
-	calls               []string
+	// ps is what each run of ps prints; the last one repeats.
+	ps      []string
+	upgrade func(*caskMac) Result
+	calls   []string
 }
 
 func (m *caskMac) run(_ context.Context, path string, args, _ []string) (Result, error) {
 	switch path {
+	case "/bin/ps":
+		m.calls = append(m.calls, "ps")
+		out := m.ps[0]
+		if len(m.ps) > 1 {
+			m.ps = m.ps[1:]
+		}
+		return Result{Stdout: []byte(out)}, nil
 	case codesign.CodesignPath:
 		if args[0] == "-dv" {
 			return Result{Stderr: []byte("Authority=Developer ID Application: X (" + m.team + ")\nTeamIdentifier=" + m.team + "\n")}, nil
@@ -45,6 +54,8 @@ func (m *caskMac) run(_ context.Context, path string, args, _ []string) (Result,
 		return Result{Stdout: []byte("Homebrew 5.0.0\n")}, nil
 	case "info --json=v2 --cask demo":
 		return Result{Stdout: []byte(`{"casks":[` + m.info + `]}`)}, nil
+	case "fetch --cask demo":
+		return Result{}, nil
 	case "upgrade --cask demo":
 		return m.upgrade(m), nil
 	case "install --cask demo --appdir=" + m.apps:
@@ -277,6 +288,47 @@ func TestCaskUpgradeOfTools(t *testing.T) {
 	m.team = "not set"
 	if _, err := p.Plan(context.Background(), demoRequest()); !errors.Is(err, provider.ErrSignatureRejected) {
 		t.Fatalf("an unsigned app with a tool: %v", err)
+	}
+}
+
+func TestCaskUpgradeWaitsForAnOpenApp(t *testing.T) {
+	ctx := context.Background()
+	upgrade := func(t *testing.T, ps func(p *Provider, m *caskMac) []string) (*caskMac, error) {
+		t.Helper()
+		p, m := demoMac(t)
+		m.ps = ps(p, m)
+		req := demoRequest()
+		req.Options["action"] = ActionUpgradeClosed
+		res, err := p.Plan(ctx, req)
+		if err != nil || len(res.Operations) != 1 {
+			t.Fatalf("plan %#v %v", res, err)
+		}
+		step, err := p.Step(res.Operations[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = step.Apply(ctx)
+		return m, err
+	}
+	const other = "/sbin/launchd\n/Applications/Demo.app.old/Contents/MacOS/Demo\n"
+	open := func(m *caskMac) string { return other + m.apps + "/Demo.app/Contents/MacOS/Demo\n" }
+
+	m, err := upgrade(t, func(*Provider, *caskMac) []string { return []string{other} })
+	if calls := strings.Join(m.calls, ","); err != nil || !strings.HasSuffix(calls, "ps,fetch --cask demo,ps,upgrade --cask demo") {
+		t.Fatalf("closed: %v %s", err, calls)
+	}
+	for name, ps := range map[string]func(*Provider, *caskMac) []string{
+		"open":                   func(_ *Provider, m *caskMac) []string { return []string{open(m)} },
+		"opened during download": func(_ *Provider, m *caskMac) []string { return []string{other, open(m)} },
+		"tool running":           func(p *Provider, _ *caskMac) []string { return []string{p.Prefix + "/Caskroom/demo/1.0/demo\n"} },
+	} {
+		m, err := upgrade(t, ps)
+		if !errors.Is(err, errAppOpen) || strings.Contains(strings.Join(m.calls, ","), "upgrade --cask") {
+			t.Errorf("%s: %v %v", name, err, m.calls)
+		}
+	}
+	if m, err := upgrade(t, func(*Provider, *caskMac) []string { return []string{""} }); err == nil || m.version != "1.0" {
+		t.Errorf("no process list: %v", err)
 	}
 }
 
