@@ -840,6 +840,10 @@ func (s *caskStep) Verify(ctx context.Context) (execute.Evidence, error) {
 	if !matched {
 		return ev, fmt.Errorf("%s %s was planned but %v is installed", s.cask, s.version, fields[1:])
 	}
+	if s.upgrade && s.appName == "" {
+		ev["version"] = s.version
+		return ev, nil
+	}
 	bundle := filepath.Join(s.appdir, s.appName)
 	fi, err := os.Stat(bundle)
 	if err != nil || !fi.IsDir() {

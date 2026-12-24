@@ -133,8 +133,16 @@ func TestCaskUpgradeKeepsTheSigner(t *testing.T) {
 	m.upgrade = func(*caskMac) Result {
 		return Result{Exit: 1, Stderr: []byte("Warning: x\nError: demo: Operation not permitted\n")}
 	}
-	if err := upgradeDemo(t, p); err == nil || !strings.Contains(err.Error(), "Operation not permitted") {
+	if err := upgradeDemo(t, p); err == nil || !strings.Contains(err.Error(), "Operation not permitted (Demo.app still works)") {
 		t.Fatalf("brew's error was lost: %v", err)
+	}
+	p, m = demoMac(t)
+	m.upgrade = func(m *caskMac) Result {
+		m.badSig = true
+		return Result{Exit: 1, Stderr: []byte("Error: no\n")}
+	}
+	if err := upgradeDemo(t, p); err == nil || !strings.Contains(err.Error(), "Demo.app is damaged or missing") {
+		t.Fatalf("a damaged app was not reported: %v", err)
 	}
 }
 
@@ -191,6 +199,13 @@ func TestCaskUpgradeRefusals(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
+		"app of another account": func(_ *testing.T, p *Provider, _ *caskMac) {
+			p.Writable = func(path string) bool { return !strings.HasSuffix(path, "Demo.app") }
+		},
+		"link outside the prefix": swap(`{"zap"`, `{"binary":["demo"],"target":"/usr/local/bin/demo"},{"zap"`),
+		"link climbs out":         swap(`{"zap"`, `{"binary":["demo",{"target":"$HOMEBREW_PREFIX/../x"}]},{"zap"`),
+		"link into a home":        swap(`{"zap"`, `{"binary":["demo",{"target":"~/x"}]},{"zap"`),
+		"runs the new tool":       swap(`{"zap"`, `{"generate_completions_from_executable":["demo"]},{"zap"`),
 		"appdir not writable": func(_ *testing.T, p *Provider, _ *caskMac) {
 			p.Writable = func(path string) bool { return path != p.AppDir }
 		},
@@ -213,6 +228,68 @@ func TestCaskUpgradeRefusals(t *testing.T) {
 	} {
 		if _, err := p.Plan(context.Background(), Request{Software: "demo", Target: "global", Options: opts}); !errors.Is(err, provider.ErrUnsupported) {
 			t.Errorf("%v: %v", opts, err)
+		}
+	}
+}
+
+const toolLinks = `{"binary":["demo-bin",{"target":"demo"}],"target":"$HOMEBREW_PREFIX/bin/demo"},{"bash_completion":["c.bash"],"target":"$HOMEBREW_PREFIX/etc/bash_completion.d/demo"}`
+
+// A cask of command-line tools changes only the prefix, so it needs no app,
+// no signer and nothing in /Applications.
+func TestCaskUpgradeOfTools(t *testing.T) {
+	tool := func(s string) string {
+		s = strings.Replace(s, `{"uninstall":[{"quit":"com.example.demo"}]},`, ``, 1)
+		s = strings.Replace(s, `{"app":["Demo.app"],"target":"/Applications/Demo.app"}`, toolLinks, 1)
+		return strings.Replace(s, `{"app":["Demo.app"]}`, `{"binary":["demo-bin",{"target":"demo"}]}`, 1)
+	}
+	p, m := demoMac(t)
+	m.info, m.team = tool(demoCask), "not set"
+	saveCask(t, p.Prefix, tool(demoReceipt), tool(demoCask))
+	if err := os.Remove(filepath.Join(p.AppDir, "Demo.app")); err != nil {
+		t.Fatal(err)
+	}
+	if err := upgradeDemo(t, p); err != nil {
+		t.Fatal(err)
+	}
+	m.version, m.upgrade = "1.0", func(*caskMac) Result { return Result{} }
+	if err := upgradeDemo(t, p); err == nil {
+		t.Fatal("an upgrade that left the old version was accepted")
+	}
+	// An app that also links a tool is still held to its signer.
+	p, m = demoMac(t)
+	m.info = strings.Replace(demoCask, `{"zap"`, toolLinks+`,{"zap"`, 1)
+	if err := upgradeDemo(t, p); err != nil {
+		t.Fatal(err)
+	}
+	m.team = "not set"
+	if _, err := p.Plan(context.Background(), demoRequest()); !errors.Is(err, provider.ErrSignatureRejected) {
+		t.Fatalf("an unsigned app with a tool: %v", err)
+	}
+}
+
+func TestInstalledSaysWhyNot(t *testing.T) {
+	for why, change := range map[string]func(*Provider, string) string{
+		"":            func(_ *Provider, s string) string { return s },
+		WhyPinned:     func(_ *Provider, s string) string { return strings.Replace(s, `{"token"`, `{"pinned":true,"token"`, 1) },
+		WhyTap:        func(_ *Provider, s string) string { return strings.Replace(s, "homebrew/cask", "example/tap", 1) },
+		WhyNoChecksum: func(_ *Provider, s string) string { return strings.Replace(s, strings.Repeat("a", 64), "no_check", 1) },
+		WhyExtraSteps: func(_ *Provider, s string) string { return strings.Replace(s, `"quit"`, `"launchctl"`, 1) },
+		WhyOwner: func(p *Provider, s string) string {
+			p.Writable = func(path string) bool { return !strings.HasSuffix(path, "Demo.app") }
+			return s
+		},
+	} {
+		p, m := demoMac(t)
+		info := change(p, demoCask)
+		p.Run = func(ctx context.Context, path string, args, env []string) (Result, error) {
+			if args[0] == "info" {
+				return Result{Stdout: []byte(`{"casks":[` + info + `]}`)}, nil
+			}
+			return m.run(ctx, path, args, env)
+		}
+		got, err := p.Installed(context.Background())
+		if err != nil || len(got) != 1 || got[0].Why != why || got[0].Upgradable != (why == "") {
+			t.Errorf("%q: %#v %v", why, got, err)
 		}
 	}
 }

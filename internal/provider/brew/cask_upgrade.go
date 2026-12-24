@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,52 +24,102 @@ const CaskTap = "homebrew/cask"
 // other directives remove files or jobs, often with sudo.
 var upgradeStanzas = map[string]bool{"quit": true, "signal": true, "on_upgrade": true}
 
-// upgradeApp is the one app bundle an upgrade of this cask replaces. It
-// refuses a cask whose upgrade does anything besides swapping that bundle
-// for a download with a pinned digest.
-func upgradeApp(c *caskInfo, appDir string) (string, error) {
-	refuse := func(format string, args ...any) (string, error) {
-		return "", fmt.Errorf("%w: refusing to upgrade cask %s: %s", ErrCaskRefused, c.Token, fmt.Sprintf(format, args...))
+// Why Machine will not upgrade an outdated package, for the packages page.
+// An empty Package.Why with Upgradable false says that no reason is known.
+const (
+	WhyPinned     = "pinned"      // pinned in Homebrew
+	WhyTap        = "tap"         // from another tap
+	WhyNoChecksum = "no_checksum" // the cask pins no digest for its download
+	WhyExtraSteps = "extra_steps" // the upgrade does more than swap files
+	WhyOwner      = "owner"       // the app belongs to another account
+)
+
+// caskRefusal is a refused upgrade and its reason.
+type caskRefusal struct {
+	why string
+	err error
+}
+
+func (e *caskRefusal) Error() string { return e.err.Error() }
+func (e *caskRefusal) Unwrap() error { return e.err }
+
+func refuseCask(why, token, format string, args ...any) error {
+	return &caskRefusal{why, fmt.Errorf("%w: refusing to upgrade cask %s: %s", ErrCaskRefused, token, fmt.Sprintf(format, args...))}
+}
+
+// refusalWhy is the reason in err, or "" when it names none.
+func refusalWhy(err error) string {
+	var r *caskRefusal
+	if errors.As(err, &r) {
+		return r.why
+	}
+	return ""
+}
+
+// upgradeApp is the one app bundle an upgrade of this cask replaces, or ""
+// for a cask that only links command-line tools into the prefix. It refuses a
+// cask whose upgrade does anything besides swapping those files for a
+// download with a pinned digest.
+func (p *Provider) upgradeApp(c *caskInfo, appDir string) (string, error) {
+	refuse := func(why, format string, args ...any) (string, error) {
+		return "", refuseCask(why, c.Token, format, args...)
 	}
 	if !formulaName.MatchString(c.Token) {
-		return refuse("it is not a plain cask token")
+		return refuse("", "it is not a plain cask token")
 	}
 	if c.Tap != CaskTap {
-		return refuse("it comes from %q; only %s casks are upgraded", c.Tap, CaskTap)
+		return refuse(WhyTap, "it comes from %q; only %s casks are upgraded", c.Tap, CaskTap)
 	}
 	if c.Pinned {
-		return refuse("it is pinned in Homebrew")
+		return refuse(WhyPinned, "it is pinned in Homebrew")
 	}
 	if strings.TrimSpace(c.Version) == "" {
-		return refuse("it has no version")
+		return refuse("", "it has no version")
 	}
 	if !sha256Pattern.MatchString(strings.ToLower(strings.TrimSpace(c.SHA256))) {
-		return refuse("its download has no pinned sha256")
+		return refuse(WhyNoChecksum, "its download has no pinned sha256")
 	}
 	if u, err := url.Parse(strings.TrimSpace(c.URL)); err != nil || u.Scheme != "https" || u.Hostname() == "" {
-		return refuse("its download is not an https URL")
+		return refuse("", "its download is not an https URL")
 	}
 	for _, kind := range []string{"cask", "formula"} {
 		if raw := c.DependsOn[kind]; len(raw) > 0 && string(raw) != "null" && string(raw) != "[]" {
-			return refuse("it depends on another %s", kind)
+			return refuse(WhyExtraSteps, "it depends on another %s", kind)
 		}
 	}
-	app, err := swappedApp(c.Artifacts, appDir)
+	app, err := p.swappedApp(c.Artifacts, appDir)
 	if err != nil {
-		return refuse("%v", err)
+		return refuse(WhyExtraSteps, "%v", err)
 	}
 	return app, nil
 }
 
+// linkKinds are the artifacts Homebrew installs as one symlink.
+var linkKinds = map[string]bool{"binary": true, "manpage": true, "bash_completion": true, "zsh_completion": true, "fish_completion": true}
+
 // swappedApp is the one app in a cask's artifacts, when installing or
-// removing them moves that app and does nothing else but quit it.
-func swappedApp(artifacts []map[string]json.RawMessage, appDir string) (string, error) {
-	app := ""
+// removing them moves that app, links files into the prefix and does nothing
+// else but quit the app. It is "" when there are only links.
+func (p *Provider) swappedApp(artifacts []map[string]json.RawMessage, appDir string) (string, error) {
+	app, links := "", 0
 	for _, art := range artifacts {
 		if len(art) == 0 {
 			return "", errors.New("empty artifact stanza")
 		}
+		linked := false
 		for kind, raw := range art {
+			if linkKinds[kind] {
+				if err := p.checkLink(raw, art["target"]); err != nil {
+					return "", fmt.Errorf("artifact %q: %v", kind, err)
+				}
+				linked = true
+				links++
+			}
+		}
+		for kind, raw := range art {
+			if linkKinds[kind] || linked && kind == "target" {
+				continue
+			}
 			switch kind {
 			case "app":
 				var names []string
@@ -99,10 +150,70 @@ func swappedApp(artifacts []map[string]json.RawMessage, appDir string) (string, 
 			}
 		}
 	}
-	if app == "" {
+	if app == "" && links == 0 {
 		return "", errNotOneApp
 	}
 	return app, nil
+}
+
+// checkLink accepts a link artifact whose symlink lands in the prefix. raw is
+// ["source"] or ["source", {"target": "..."}]; target is the resolved path
+// that Homebrew's API lists beside it. A bare name lands in the prefix.
+func (p *Provider) checkLink(raw, target json.RawMessage) error {
+	var parts []json.RawMessage
+	var source string
+	if err := json.Unmarshal(raw, &parts); err != nil || len(parts) == 0 || len(parts) > 2 || json.Unmarshal(parts[0], &source) != nil || source == "" {
+		return errors.New("malformed link")
+	}
+	var targets []string
+	if len(parts) == 2 {
+		var opts map[string]string
+		if err := json.Unmarshal(parts[1], &opts); err != nil || len(opts) != 1 || opts["target"] == "" {
+			return errors.New("malformed link options")
+		}
+		targets = append(targets, opts["target"])
+	}
+	if len(target) > 0 {
+		var t string
+		if err := json.Unmarshal(target, &t); err != nil || t == "" {
+			return errors.New("malformed link target")
+		}
+		targets = append(targets, t)
+	}
+	for _, t := range targets {
+		if !strings.ContainsAny(t, "/$~") && t != "." && t != ".." {
+			continue
+		}
+		rel, ok := strings.CutPrefix(t, "$HOMEBREW_PREFIX/")
+		if !ok {
+			rel, ok = strings.CutPrefix(t, strings.TrimSuffix(p.Prefix, "/")+"/")
+		}
+		if !ok || !filepath.IsLocal(rel) || strings.ContainsAny(rel, "$~") {
+			return fmt.Errorf("the link %q is outside Homebrew's prefix", t)
+		}
+	}
+	return nil
+}
+
+// foreignDir is the first directory of the app that this account cannot
+// write, or "". Homebrew replaces such an app with sudo, which has no one to
+// ask for a password here, so it could fail with the app half replaced.
+func (p *Provider) foreignDir(bundle string) (string, error) {
+	found := ""
+	err := filepath.WalkDir(bundle, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			return nil
+		}
+		if err != nil && !errors.Is(err, fs.ErrPermission) {
+			return err
+		}
+		if err != nil || !p.writablePath(path) {
+			found = path
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found, err
 }
 
 var errNotOneApp = errors.New("it does not install exactly one app")
@@ -112,7 +223,7 @@ var errNotOneApp = errors.New("it does not install exactly one app")
 // installed, so those steps get the same check as the new version's.
 func (p *Provider) installedApp(token, appDir string) (string, error) {
 	refuse := func(format string, args ...any) (string, error) {
-		return "", fmt.Errorf("%w: refusing to upgrade cask %s: the installed version: %s", ErrCaskRefused, token, fmt.Sprintf(format, args...))
+		return "", refuseCask(WhyExtraSteps, token, "the installed version: "+format, args...)
 	}
 	meta := filepath.Join(p.Prefix, "Caskroom", token, ".metadata")
 	body, err := os.ReadFile(filepath.Join(meta, "INSTALL_RECEIPT.json"))
@@ -129,7 +240,7 @@ func (p *Provider) installedApp(token, appDir string) (string, error) {
 	if receipt.FlightBlocks {
 		return refuse("removing it runs a script")
 	}
-	app, err := swappedApp(receipt.Artifacts, appDir)
+	app, err := p.swappedApp(receipt.Artifacts, appDir)
 	if err != nil {
 		return refuse("%v", err)
 	}
@@ -155,8 +266,8 @@ func (p *Provider) installedApp(token, appDir string) (string, error) {
 		if file.Artifacts == nil {
 			continue // Homebrew takes the steps from the receipt.
 		}
-		if same, err := swappedApp(file.Artifacts, appDir); err != nil || same != app {
-			return refuse("its saved cask file does more than swap %s", app)
+		if same, err := p.swappedApp(file.Artifacts, appDir); err != nil || same != app {
+			return refuse("its saved cask file does something else")
 		}
 	}
 	return app, nil
@@ -165,7 +276,7 @@ func (p *Provider) installedApp(token, appDir string) (string, error) {
 // caskUpgradable is the part of the upgrade policy that needs no signature
 // check. The signer is checked when the upgrade is planned.
 func (p *Provider) caskUpgradable(c *caskInfo, appDir string) (string, error) {
-	app, err := upgradeApp(c, appDir)
+	app, err := p.upgradeApp(c, appDir)
 	if err != nil {
 		return "", err
 	}
@@ -174,7 +285,16 @@ func (p *Provider) caskUpgradable(c *caskInfo, appDir string) (string, error) {
 		return "", err
 	}
 	if old != app {
-		return "", fmt.Errorf("%w: refusing to upgrade cask %s: it replaces %s with %s", ErrCaskRefused, c.Token, old, app)
+		return "", refuseCask(WhyExtraSteps, c.Token, "it replaces %q with %q", old, app)
+	}
+	if app != "" {
+		dir, err := p.foreignDir(filepath.Join(appDir, app))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		if dir != "" {
+			return "", refuseCask(WhyOwner, c.Token, "%s belongs to another account, so replacing it needs a password", dir)
+		}
 	}
 	return app, nil
 }
@@ -227,6 +347,13 @@ func (p *Provider) planCaskUpgrade(ctx context.Context, r Request) (*Resolution,
 	if err != nil {
 		return nil, err
 	}
+	res.Version = info.Version
+	res.Operations = []plan.Operation{{ID: "1", Operation: "software:" + r.Software, Target: r.Target, Action: ActionUpgrade, Provider: Name,
+		Params: map[string]string{"cask": token, "version": info.Version, "appdir": appdir}}}
+	if app == "" {
+		p.plannedCask = &caskOptions{cask: token, appDir: appdir}
+		return res, nil // tools have no signer to keep; the digest is pinned, as for a formula
+	}
 	bundle := filepath.Join(appdir, app)
 	if fi, err := os.Lstat(bundle); err != nil || !fi.IsDir() {
 		return nil, fmt.Errorf("%w: %s is not an app bundle at %s, so there is nothing to upgrade", ErrUnsupported, app, bundle)
@@ -239,9 +366,6 @@ func (p *Provider) planCaskUpgrade(ctx context.Context, r Request) (*Resolution,
 		return nil, fmt.Errorf("%w: the installed app has the Team ID %q", ErrSignatureRejected, team)
 	}
 	p.plannedCask = &caskOptions{cask: token, appName: app, teamID: team, appDir: appdir}
-	res.Version = info.Version
-	res.Operations = []plan.Operation{{ID: "1", Operation: "software:" + r.Software, Target: r.Target, Action: ActionUpgrade, Provider: Name,
-		Params: map[string]string{"cask": token, "version": info.Version, "appdir": appdir}}}
 	return res, nil
 }
 
@@ -262,7 +386,16 @@ func (s *caskStep) applyUpgrade(ctx context.Context) (execute.Evidence, error) {
 	}
 	ev := execute.Evidence{"command": "brew upgrade --cask " + s.cask, "exit": r.Exit}
 	if r.Exit != 0 {
-		return ev, fmt.Errorf("brew upgrade exited %d: %s", r.Exit, errorLine(r.Stderr, r.Stdout))
+		err := fmt.Errorf("brew upgrade exited %d: %s", r.Exit, errorLine(r.Stderr, r.Stdout))
+		if s.appName == "" {
+			return ev, err
+		}
+		// Homebrew puts the old app back when an upgrade fails. Say so only
+		// when that worked.
+		if codesign.VerifyWithEnv(ctx, s.p.Run, s.p.env(), filepath.Join(s.appdir, s.appName), s.teamID, false) != nil {
+			return ev, fmt.Errorf("%w (%s is damaged or missing; brew reinstall --cask %s restores it)", err, s.appName, s.cask)
+		}
+		return ev, fmt.Errorf("%w (%s still works)", err, s.appName)
 	}
 	return ev, nil
 }

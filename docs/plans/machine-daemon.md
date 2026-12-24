@@ -170,8 +170,10 @@ flowchart LR
   upgrades nothing. It runs off the accept loop, and a refresh waits for a
   running install. The reply line may be up to 1 MiB. Each package says
   whether Machine can upgrade it (`upgradable`): an outdated, unpinned
-  formula from `homebrew/core`, or an outdated app that passes the cask
-  upgrade policy below, before its signer is checked.
+  formula from `homebrew/core`, or an outdated cask that passes the cask
+  upgrade policy below, before its signer is checked. For any other outdated
+  package `why` names what stops it, when Machine knows: `pinned`, `tap`,
+  `no_checksum`, `extra_steps` or `owner`.
 - Upgrading one formula uses `plan` and `apply` with a catalog row that
   declares the option `upgrade`. It keeps the saved plan and the receipt of an
   install, plans nothing when the formula is already current, and is refused
@@ -186,7 +188,11 @@ flowchart LR
   `/Applications`. Homebrew removes the old version with the steps it saved
   at install time, so its receipt and saved cask file must name the same app
   and need nothing but quitting it. A script, launchd job, file delete, pkg or
-  Ruby cask file is refused before anything changes. A new signer is
+  Ruby cask file is refused before anything changes. So is an app with a
+  folder that Machine's account can't write, because Homebrew would replace
+  it with sudo. Symlinks into the Homebrew prefix are allowed. A cask that
+  has only those, such as a command-line tool, needs no app or signer: its
+  digest is pinned, as a formula's is. A new signer is
   reported as a failure after the swap. `internal/provider/brew` tests replay
   each refusal, and HQ's macOS check upgrades a real app through the service.
 - `catalog`: accept a signed catalog envelope from the paired agent-daemon.
