@@ -126,12 +126,8 @@ func runProvider(root string, item Item) (provider.Provider, error) {
 		if err := brewInstalled(brew.DefaultPrefix(runtime.GOOS + "/" + runtime.GOARCH)); err != nil {
 			return nil, err
 		}
-		blocked, err := readBlocked(root)
-		if err != nil {
-			return nil, err
-		}
 		return &brew.Provider{
-			Blocked: blocked,
+			Blocked: BlockedIn(root),
 			Prefix:  brew.DefaultPrefix(runtime.GOOS + "/" + runtime.GOARCH),
 			Run:     brew.Exec,
 			Environ: func() []string { return env },

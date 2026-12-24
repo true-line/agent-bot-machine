@@ -77,8 +77,9 @@ type Provider struct {
 	Owned    func(path string) bool
 	// Processes returns the path of every running executable; nil asks the OS.
 	Processes func() ([]string, error)
-	// Blocked are the package names an admin does not allow to be installed.
-	Blocked []string
+	// Blocked reads the package names an admin does not allow to be
+	// installed; nil means there is no such list.
+	Blocked func() ([]string, error)
 
 	plannedCask *caskOptions
 }
@@ -219,7 +220,7 @@ func (p *Provider) Plan(ctx context.Context, r Request) (*Resolution, error) {
 	if upgrade {
 		res, err := p.planUpgrade(r, info, res)
 		if err == nil && len(res.Operations) > 0 {
-			err = p.refuseBlockedDeps(ctx, formula)
+			err = p.refuseBlockedDeps(ctx, formula, info.Versions.Bottle)
 		}
 		if err != nil {
 			return nil, err
@@ -233,7 +234,7 @@ func (p *Provider) Plan(ctx context.Context, r Request) (*Resolution, error) {
 	if info.Versions.Stable == "" {
 		return nil, fmt.Errorf("%w: formula %s has no stable version", ErrUnsupported, formula)
 	}
-	if err := errors.Join(p.refuseBlocked(info.names()...), p.refuseBlockedDeps(ctx, formula)); err != nil {
+	if err := errors.Join(p.refuseBlocked(info.names()...), p.refuseBlockedDeps(ctx, formula, info.Versions.Bottle)); err != nil {
 		return nil, err
 	}
 	res.Version = info.stable()
@@ -440,7 +441,7 @@ func (p *Provider) planCask(ctx context.Context, r Request) (*Resolution, error)
 		return nil, err
 	}
 
-	if err := p.refuseBlocked(info.names()...); err != nil {
+	if err := errors.Join(p.refuseBlocked(info.names()...), p.refuseUncheckedDeps(info)); err != nil {
 		return nil, err
 	}
 	res.Version = info.Version
@@ -630,6 +631,7 @@ type formulaInfo struct {
 	OldNames []string `json:"oldnames"`
 	Versions struct {
 		Stable string `json:"stable"`
+		Bottle bool   `json:"bottle"`
 	} `json:"versions"`
 	// Revision is the formula rebuild number; brew lists an installed
 	// version as <stable>_<revision> when it is not zero.

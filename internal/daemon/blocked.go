@@ -38,6 +38,11 @@ func readBlocked(root string) ([]string, error) {
 	return names, nil
 }
 
+// BlockedIn reads the list of the account whose home is root.
+func BlockedIn(root string) func() ([]string, error) {
+	return func() ([]string, error) { return readBlocked(root) }
+}
+
 func writeBlocked(root string, names []string) error {
 	if _, err := ensureStateDirAndPeers(stateDir(root)); err != nil {
 		return err

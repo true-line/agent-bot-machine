@@ -82,16 +82,25 @@ func (p *Provider) upgradeApp(c *caskInfo, appDir string) (string, error) {
 	if u, err := url.Parse(strings.TrimSpace(c.URL)); err != nil || u.Scheme != "https" || u.Hostname() == "" {
 		return refuse("", "its download is not an https URL")
 	}
-	for _, kind := range []string{"cask", "formula"} {
-		if raw := c.DependsOn[kind]; len(raw) > 0 && string(raw) != "null" && string(raw) != "[]" {
-			return refuse(WhyExtraSteps, "it depends on another %s", kind)
-		}
+	if kind := c.dependsOn(); kind != "" {
+		return refuse(WhyExtraSteps, "it depends on another %s", kind)
 	}
 	app, err := p.swappedApp(c.Artifacts, appDir)
 	if err != nil {
 		return refuse(WhyExtraSteps, "%v", err)
 	}
 	return app, nil
+}
+
+// dependsOn is the kind of package that installing the cask also brings in,
+// or "" when there is none.
+func (c *caskInfo) dependsOn() string {
+	for _, kind := range []string{"cask", "formula"} {
+		if raw := c.DependsOn[kind]; len(raw) > 0 && string(raw) != "null" && string(raw) != "[]" {
+			return kind
+		}
+	}
+	return ""
 }
 
 // linkKinds are the artifacts Homebrew installs as one symlink.
