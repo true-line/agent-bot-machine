@@ -16,7 +16,8 @@ import (
 // does to it.
 type caskMac struct {
 	info, version, team string
-	badSig              bool
+	apps                string
+	badSig, notarized   bool
 	upgrade             func(*caskMac) Result
 	calls               []string
 }
@@ -32,6 +33,9 @@ func (m *caskMac) run(_ context.Context, path string, args, _ []string) (Result,
 		}
 		return Result{}, nil
 	case codesign.SpctlPath:
+		if m.notarized {
+			return Result{Stderr: []byte("accepted\nsource=Notarized Developer ID\norigin=X (" + m.team + ")\n")}, nil
+		}
 		return Result{Exit: 3}, nil
 	}
 	call := strings.Join(args, " ")
@@ -43,6 +47,14 @@ func (m *caskMac) run(_ context.Context, path string, args, _ []string) (Result,
 		return Result{Stdout: []byte(`{"casks":[` + m.info + `]}`)}, nil
 	case "upgrade --cask demo":
 		return m.upgrade(m), nil
+	case "install --cask demo --appdir=" + m.apps:
+		if err := os.Mkdir(filepath.Join(m.apps, "Demo.app"), 0o755); err != nil {
+			return Result{}, err
+		}
+		m.version = "2.0"
+		return Result{}, nil
+	case "uninstall --cask demo":
+		return Result{}, os.Remove(filepath.Join(m.apps, "Demo.app"))
 	case "list --cask --versions demo":
 		return Result{Stdout: []byte("demo " + m.version + "\n")}, nil
 	}
@@ -82,7 +94,7 @@ func demoMac(t *testing.T) (*Provider, *caskMac) {
 		t.Fatal(err)
 	}
 	saveCask(t, prefix, demoReceipt, demoCask)
-	m := &caskMac{info: demoCask, version: "1.0", team: "AAAAAAAAAA", upgrade: func(m *caskMac) Result {
+	m := &caskMac{info: demoCask, apps: apps, version: "1.0", team: "AAAAAAAAAA", upgrade: func(m *caskMac) Result {
 		m.version = "2.0"
 		return Result{}
 	}}
@@ -223,6 +235,7 @@ func TestCaskUpgradeRefusals(t *testing.T) {
 	}
 	for _, opts := range []map[string]string{
 		{"cask": "demo", "action": "reinstall"},
+		{"cask": "demo", "action": "install", "team_id": "AAAAAAAAAA"},
 		{"cask": "demo", "action": "upgrade", "team_id": "AAAAAAAAAA"},
 		{"cask": "../demo", "action": "upgrade"},
 	} {
@@ -264,6 +277,69 @@ func TestCaskUpgradeOfTools(t *testing.T) {
 	m.team = "not set"
 	if _, err := p.Plan(context.Background(), demoRequest()); !errors.Is(err, provider.ErrSignatureRejected) {
 		t.Fatalf("an unsigned app with a tool: %v", err)
+	}
+}
+
+func TestCaskFirstInstall(t *testing.T) {
+	ctx := context.Background()
+	req := demoRequest()
+	req.Options["action"] = ActionInstall
+	fresh := func(t *testing.T) (*Provider, *caskMac) {
+		p, m := demoMac(t)
+		m.info, m.version, m.notarized = strings.Replace(demoCask, `"installed":"1.0","outdated":true`, `"installed":null`, 1), "", true
+		if err := os.Remove(filepath.Join(p.AppDir, "Demo.app")); err != nil {
+			t.Fatal(err)
+		}
+		return p, m
+	}
+	install := func(t *testing.T, p *Provider) error {
+		t.Helper()
+		res, err := p.Plan(ctx, req)
+		if err != nil || len(res.Operations) != 1 {
+			t.Fatalf("plan %#v %v", res, err)
+		}
+		step, err := p.Step(res.Operations[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := step.Apply(ctx); err != nil {
+			return err
+		}
+		_, err = step.Verify(ctx)
+		return err
+	}
+	p, _ := fresh(t)
+	if err := install(t, p); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*caskMac){
+		"not notarized": func(m *caskMac) { m.notarized = false },
+		"unsigned":      func(m *caskMac) { m.team = "not set" },
+	} {
+		p, m := fresh(t)
+		change(m)
+		if err := install(t, p); !errors.Is(err, provider.ErrSignatureRejected) || !strings.Contains(err.Error(), "was removed again") {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err := os.Stat(filepath.Join(p.AppDir, "Demo.app")); !os.IsNotExist(err) {
+			t.Errorf("%s: the app stayed: %v", name, err)
+		}
+	}
+	p, m := fresh(t)
+	m.info = strings.Replace(m.info, strings.Repeat("a", 64), "no_check", 1)
+	if _, err := p.Plan(ctx, req); !errors.Is(err, provider.ErrCaskRefused) {
+		t.Fatalf("no digest: %v", err)
+	}
+	p, _ = fresh(t)
+	if err := os.Mkdir(filepath.Join(p.AppDir, "Demo.app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Plan(ctx, req); !errors.Is(err, provider.ErrOccupied) {
+		t.Fatalf("an app from elsewhere: %v", err)
+	}
+	p, _ = demoMac(t)
+	if res, err := p.Plan(ctx, req); err != nil || !res.Installed || len(res.Operations) != 0 {
+		t.Fatalf("already installed: %#v %v", res, err)
 	}
 }
 

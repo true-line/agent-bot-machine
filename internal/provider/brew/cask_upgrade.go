@@ -44,7 +44,7 @@ func (e *caskRefusal) Error() string { return e.err.Error() }
 func (e *caskRefusal) Unwrap() error { return e.err }
 
 func refuseCask(why, token, format string, args ...any) error {
-	return &caskRefusal{why, fmt.Errorf("%w: refusing to upgrade cask %s: %s", ErrCaskRefused, token, fmt.Sprintf(format, args...))}
+	return &caskRefusal{why, fmt.Errorf("%w: refusing cask %s: %s", ErrCaskRefused, token, fmt.Sprintf(format, args...))}
 }
 
 // refusalWhy is the reason in err, or "" when it names none.
@@ -299,18 +299,19 @@ func (p *Provider) caskUpgradable(c *caskInfo, appDir string) (string, error) {
 	return app, nil
 }
 
-// planCaskUpgrade plans one brew upgrade of an installed app. The recipe
-// names no Team ID: the app has to stay with the Developer ID team that
-// signed the installed copy.
-func (p *Provider) planCaskUpgrade(ctx context.Context, r Request) (*Resolution, error) {
+// planCaskAction plans one brew upgrade of an installed cask, or the first
+// install of a missing one. The recipe names no Team ID. An upgraded app has
+// to stay with the Developer ID team that signed the installed copy, and a
+// new app needs a signature that Apple has notarized.
+func (p *Provider) planCaskAction(ctx context.Context, r Request) (*Resolution, error) {
 	token := r.Options["cask"]
 	switch {
-	case len(r.Options) != 2 || r.Options["action"] != ActionUpgrade:
-		return nil, fmt.Errorf("%w: a cask upgrade names a cask and the action %s only", ErrUnsupported, ActionUpgrade)
+	case len(r.Options) != 2 || r.Options["action"] != ActionUpgrade && r.Options["action"] != ActionInstall:
+		return nil, fmt.Errorf("%w: this recipe names a cask and the action %s or %s only", ErrUnsupported, ActionUpgrade, ActionInstall)
 	case !formulaName.MatchString(token):
 		return nil, fmt.Errorf("%w: %q is not a cask token", ErrUnsupported, token)
 	case r.Target != "global":
-		return nil, fmt.Errorf("%w: target %s; casks are upgraded in the global Applications directory", ErrUnsupported, r.Target)
+		return nil, fmt.Errorf("%w: target %s; casks are changed in the global Applications directory", ErrUnsupported, r.Target)
 	}
 	appdir, err := p.resolveAppDir(r.Target)
 	if err != nil {
@@ -331,7 +332,7 @@ func (p *Provider) planCaskUpgrade(ctx context.Context, r Request) (*Resolution,
 		return nil, err
 	}
 	installed := info.installedVersion()
-	if installed == "" {
+	if installed == "" && r.Options["action"] == ActionUpgrade {
 		return nil, fmt.Errorf("%w: %s is not installed, so there is nothing to upgrade", ErrUnsupported, token)
 	}
 	res := &Resolution{Package: token, ProviderVersion: ver, Preconditions: []plan.Precondition{
@@ -339,7 +340,10 @@ func (p *Provider) planCaskUpgrade(ctx context.Context, r Request) (*Resolution,
 		{Kind: "privilege", Subject: "homebrew-prefix", Requirement: "writable by the current user", Observed: "writable"},
 		{Kind: "privilege", Subject: "appdir", Requirement: "writable by the current user", Observed: "writable"},
 	}}
-	if !info.Outdated {
+	if r.Options["action"] == ActionInstall && installed == "" {
+		return p.planNewCask(r, res, info, appdir)
+	}
+	if r.Options["action"] == ActionInstall || !info.Outdated {
 		res.Installed, res.Version = true, installed
 		return res, nil
 	}
@@ -367,6 +371,46 @@ func (p *Provider) planCaskUpgrade(ctx context.Context, r Request) (*Resolution,
 	}
 	p.plannedCask = &caskOptions{cask: token, appName: app, teamID: team, appDir: appdir}
 	return res, nil
+}
+
+// planNewCask plans the first install of a cask under the same limits as an
+// upgrade. It never replaces an app that Homebrew did not install.
+func (p *Provider) planNewCask(r Request, res *Resolution, info *caskInfo, appdir string) (*Resolution, error) {
+	app, err := p.upgradeApp(info, appdir)
+	if err != nil {
+		return nil, err
+	}
+	if app != "" {
+		if _, err := os.Lstat(filepath.Join(appdir, app)); err == nil {
+			return nil, fmt.Errorf("%w: %s is already in %s, and Homebrew did not install it", ErrOccupied, app, appdir)
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
+	}
+	p.plannedCask = &caskOptions{cask: info.Token, appName: app, appDir: appdir, fresh: true}
+	res.Version = info.Version
+	res.Operations = []plan.Operation{{ID: "1", Operation: "software:" + r.Software, Target: r.Target, Action: "create", Provider: Name,
+		Params: map[string]string{"cask": info.Token, "version": info.Version, "appdir": appdir}}}
+	return res, nil
+}
+
+// notarizedSigner is the team that signed a newly installed app, which must
+// have a Developer ID signature that Apple notarized.
+func (p *Provider) notarizedSigner(ctx context.Context, bundle string) (string, error) {
+	team, err := codesign.SignerWithEnv(ctx, p.Run, p.env(), bundle)
+	if err != nil {
+		return "", err
+	}
+	return team, codesign.VerifyWithEnv(ctx, p.Run, p.env(), bundle, team, true)
+}
+
+// undoInstall removes a newly installed app whose signature was refused.
+func (s *caskStep) undoInstall(ctx context.Context, reason error) error {
+	reason = fmt.Errorf("%w: %v", ErrSignatureRejected, reason)
+	if r, err := s.p.run(ctx, "uninstall", "--cask", s.cask); err != nil || r.Exit != 0 {
+		return fmt.Errorf("%w (%s is still installed; brew uninstall --cask %s removes it)", reason, s.appName, s.cask)
+	}
+	return fmt.Errorf("%w (%s was removed again)", reason, s.appName)
 }
 
 // caskUpgradeStep needs the plan made by this provider, which holds the

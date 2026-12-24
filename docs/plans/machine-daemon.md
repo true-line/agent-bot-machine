@@ -195,6 +195,11 @@ flowchart LR
   digest is pinned, as a formula's is. A new signer is
   reported as a failure after the swap. `internal/provider/brew` tests replay
   each refusal, and HQ's macOS check upgrades a real app through the service.
+- Installing one missing cask uses the same kind of row with the single
+  option `install`, under the same limits. There is no earlier signer, so a
+  new app must have a Developer ID signature that Apple notarized. If it does
+  not, Machine removes it again and reports a failure. An app of that name
+  that Homebrew did not install is never replaced.
 - `catalog`: accept a signed catalog envelope from the paired agent-daemon.
 - Paired HQ device operations use the administrative
   [keyd device provider](../../keyd/README.md#managed-device-custody-on-macos).
