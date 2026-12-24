@@ -77,6 +77,8 @@ type Provider struct {
 	Owned    func(path string) bool
 	// Processes returns the path of every running executable; nil asks the OS.
 	Processes func() ([]string, error)
+	// Blocked are the package names an admin does not allow to be installed.
+	Blocked []string
 
 	plannedCask *caskOptions
 }
@@ -215,7 +217,14 @@ func (p *Provider) Plan(ctx context.Context, r Request) (*Resolution, error) {
 	}
 	res := &Resolution{Package: formula, ProviderVersion: ver, Preconditions: pre}
 	if upgrade {
-		return p.planUpgrade(r, info, res)
+		res, err := p.planUpgrade(r, info, res)
+		if err == nil && len(res.Operations) > 0 {
+			err = p.refuseBlockedDeps(ctx, formula)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return res, nil
 	}
 	if len(info.Installed) > 0 {
 		res.Installed, res.Version = true, info.Installed[len(info.Installed)-1].Version
@@ -223,6 +232,9 @@ func (p *Provider) Plan(ctx context.Context, r Request) (*Resolution, error) {
 	}
 	if info.Versions.Stable == "" {
 		return nil, fmt.Errorf("%w: formula %s has no stable version", ErrUnsupported, formula)
+	}
+	if err := errors.Join(p.refuseBlocked(info.names()...), p.refuseBlockedDeps(ctx, formula)); err != nil {
+		return nil, err
 	}
 	res.Version = info.stable()
 	res.Operations = []plan.Operation{{ID: "1", Operation: "software:" + r.Software, Target: r.Target, Action: "create", Provider: Name,
@@ -428,6 +440,9 @@ func (p *Provider) planCask(ctx context.Context, r Request) (*Resolution, error)
 		return nil, err
 	}
 
+	if err := p.refuseBlocked(info.names()...); err != nil {
+		return nil, err
+	}
 	res.Version = info.Version
 	res.Operations = []plan.Operation{{
 		ID:        "1",
@@ -446,6 +461,7 @@ func (p *Provider) planCask(ctx context.Context, r Request) (*Resolution, error)
 
 type caskInfo struct {
 	Token     string                       `json:"token"`
+	OldTokens []string                     `json:"old_tokens"`
 	Tap       string                       `json:"tap"`
 	URL       string                       `json:"url"`
 	Homepage  string                       `json:"homepage"`
@@ -609,7 +625,9 @@ func (p *Provider) hasCaskReceipt(token string, info *caskInfo) (string, bool) {
 }
 
 type formulaInfo struct {
-	Name     string `json:"name"`
+	Name     string   `json:"name"`
+	Aliases  []string `json:"aliases"`
+	OldNames []string `json:"oldnames"`
 	Versions struct {
 		Stable string `json:"stable"`
 	} `json:"versions"`

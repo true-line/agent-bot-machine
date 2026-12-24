@@ -392,6 +392,9 @@ func (p *Provider) needAppDir(res *Resolution, app, appdir string) error {
 // planNewCask plans the first install of a cask under the same limits as an
 // upgrade. It never replaces an app that Homebrew did not install.
 func (p *Provider) planNewCask(r Request, res *Resolution, info *caskInfo, appdir string) (*Resolution, error) {
+	if err := p.refuseBlocked(info.names()...); err != nil {
+		return nil, err
+	}
 	app, err := p.upgradeApp(info, appdir)
 	if err != nil {
 		return nil, err
