@@ -447,23 +447,25 @@ var errAppOpen = errors.New("the app is open")
 
 // refuseOpen returns errAppOpen while a process of any account runs from the
 // app or from the cask's own folder. brew upgrade would quit the app.
-func (s *caskStep) refuseOpen(ctx context.Context) error {
-	r, err := s.p.Run(ctx, "/bin/ps", []string{"-axww", "-o", "comm="}, s.p.env())
+func (s *caskStep) refuseOpen() error {
+	list := s.p.Processes
+	if list == nil {
+		list = runningExecutables
+	}
+	paths, err := list()
 	if err != nil {
-		return err
+		return fmt.Errorf("it is not known whether %s is open: %w", s.cask, err)
 	}
-	if r.Exit != 0 || len(r.Stdout) == 0 {
-		return fmt.Errorf("ps exited %d, so it is not known whether %s is open", r.Exit, s.cask)
-	}
-	dirs := []string{filepath.Join(s.p.Prefix, "Caskroom", s.cask) + "/"}
-	if s.appName != "" {
-		dirs = append(dirs, filepath.Join(s.appdir, s.appName)+"/")
-	}
-	for _, line := range strings.Split(string(r.Stdout), "\n") {
-		for _, dir := range dirs {
-			if strings.HasPrefix(line, dir) {
-				return fmt.Errorf("%w: %s", errAppOpen, s.cask)
-			}
+	room := filepath.Join(s.p.Prefix, "Caskroom", s.cask) + "/"
+	for _, path := range paths {
+		open := strings.HasPrefix(path, room)
+		if s.appName != "" {
+			// macOS runs a downloaded app from a random read-only folder at first.
+			open = open || strings.HasPrefix(path, filepath.Join(s.appdir, s.appName)+"/") ||
+				strings.Contains(path, "/AppTranslocation/") && strings.Contains(path, "/"+s.appName+"/")
+		}
+		if open {
+			return fmt.Errorf("%w: %s", errAppOpen, s.cask)
 		}
 	}
 	return nil
@@ -472,7 +474,7 @@ func (s *caskStep) refuseOpen(ctx context.Context) error {
 // fetchClosed downloads the update before the last look at whether the app is
 // open, so that little time is left for someone to open it.
 func (s *caskStep) fetchClosed(ctx context.Context) error {
-	if err := s.refuseOpen(ctx); err != nil {
+	if err := s.refuseOpen(); err != nil {
 		return err
 	}
 	r, err := s.p.run(ctx, "fetch", "--cask", s.cask)
@@ -482,7 +484,7 @@ func (s *caskStep) fetchClosed(ctx context.Context) error {
 	if r.Exit != 0 {
 		return fmt.Errorf("brew fetch exited %d: %s", r.Exit, errorLine(r.Stderr, r.Stdout))
 	}
-	return s.refuseOpen(ctx)
+	return s.refuseOpen()
 }
 
 func (s *caskStep) applyUpgrade(ctx context.Context) (execute.Evidence, error) {
