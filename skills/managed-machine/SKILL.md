@@ -5,8 +5,8 @@ license: MIT
 metadata:
   qwts-contract: "1"
   qwts-cli: "managed-machine"
-  qwts-versions: ">=0.11.0 <0.12.11"
-  qwts-validated: "0.12.10"
+  qwts-versions: ">=0.11.0 <0.12.12"
+  qwts-validated: "0.12.11"
   qwts-side-effects: "destructive"
 ---
 
