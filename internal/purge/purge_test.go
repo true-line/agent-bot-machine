@@ -75,6 +75,13 @@ func TestWarningNamesEverySecret(t *testing.T) {
 	}
 }
 
+func TestPersonUIDsLeavesServiceAccountsOut(t *testing.T) {
+	list := "_agent-bot-hq            300\nnobody                   -2\nroot                     0\na                        501\nbrewadmin                502\n"
+	if got := personUIDs(list); !reflect.DeepEqual(got, []string{"501", "502"}) {
+		t.Fatalf("got %v", got)
+	}
+}
+
 func TestHomebrewTracesMatchOnlyOurFiles(t *testing.T) {
 	cache := "/Users/a/Library/Caches/Homebrew"
 	for path, want := range map[string]bool{
