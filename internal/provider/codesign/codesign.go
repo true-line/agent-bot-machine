@@ -115,6 +115,19 @@ func inspect(ctx context.Context, run provider.Runner, env []string, bundle stri
 	return hasAuthority, hasDevID, team, nil
 }
 
+// NotarizedWithEnv checks that Apple notarized bundle. It asks codesign, not
+// Gatekeeper, because Gatekeeper names no source while it is switched off.
+func NotarizedWithEnv(ctx context.Context, run provider.Runner, env []string, bundle string) error {
+	res, err := run(ctx, CodesignPath, []string{"--verify", "--check-notarization", "-R=notarized", bundle}, env)
+	if err != nil {
+		return err
+	}
+	if res.Exit != 0 {
+		return provider.Kind(provider.ErrSignatureRejected, fmt.Sprintf("Apple has not notarized %s", bundle))
+	}
+	return nil
+}
+
 // SignerWithEnv is the Team ID that signed an installed bundle. The bundle
 // has to pass VerifyWithEnv for that Team ID, so the answer comes from a
 // signature that is still intact.

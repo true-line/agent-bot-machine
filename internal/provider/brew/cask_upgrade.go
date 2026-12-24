@@ -416,7 +416,7 @@ func (p *Provider) notarizedSigner(ctx context.Context, bundle string) (string, 
 	if err != nil {
 		return "", err
 	}
-	return team, codesign.VerifyWithEnv(ctx, p.Run, p.env(), bundle, team, true)
+	return team, codesign.NotarizedWithEnv(ctx, p.Run, p.env(), bundle)
 }
 
 // undoInstall removes a newly installed app whose signature was refused.

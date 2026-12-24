@@ -28,7 +28,7 @@ func (m *caskMac) run(_ context.Context, path string, args, _ []string) (Result,
 		if args[0] == "-dv" {
 			return Result{Stderr: []byte("Authority=Developer ID Application: X (" + m.team + ")\nTeamIdentifier=" + m.team + "\n")}, nil
 		}
-		if m.badSig {
+		if m.badSig || args[1] == "--check-notarization" && !m.notarized {
 			return Result{Exit: 1}, nil
 		}
 		return Result{}, nil
