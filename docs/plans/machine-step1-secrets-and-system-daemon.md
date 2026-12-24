@@ -66,7 +66,9 @@ command and Machine running as a per-user LaunchAgent.
   installation and after `uninstall --all`: twice in a row, and after a plain
   `brew uninstall`. No path, account, launchd job, keychain or keychain item
   of Machine or HQ remains, and Homebrew no longer trusts the tap. A unit
-  test covers which crash reports are removed.
+  test covers which crash reports are removed. The same comparison also runs
+  through `tests/fixtures/as-separate-homebrew-admin.sh`: Homebrew belongs to
+  an administrator who only uses a terminal and never signs in to the desktop.
 
 ## Replay
 

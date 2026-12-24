@@ -130,10 +130,11 @@ func classifyLaunchctl(op, out string, err error) error {
 	case "bootout":
 		// Target-form bootout distinguishes ESRCH and launchd's missing
 		// domain/service statuses from I/O, permission and executable errors.
+		// 125 is the GUI domain of an account that is not signed in.
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			switch exit.ExitCode() {
-			case 3, 112, 113:
+			case 3, 112, 113, 125:
 				return nil
 			}
 		}

@@ -338,6 +338,7 @@ func TestDarwinStopAndUninstallCheckBothDomains(t *testing.T) {
 	const unloaded = "exit 0"
 	const absent = "echo 'Boot-out failed: 3: No such process' >&2; exit 3"
 	const noDomain = "echo 'Could not find domain for user gui' >&2; exit 112"
+	const noDesktop = "echo 'Boot-out failed: 125: Domain does not support specified action' >&2; exit 125"
 	const noService = "echo 'Could not find specified service' >&2; exit 113"
 	const ioFailure = "echo 'Boot-out failed: 5: Input/output error' >&2; exit 5"
 	const missingFile = "echo 'No such file or directory' >&2; exit 2"
@@ -354,6 +355,7 @@ func TestDarwinStopAndUninstallCheckBothDomains(t *testing.T) {
 		{"uninstall-both-refused", "uninstall", refused, refused, false, []string{"gui", "user"}},
 		{"uninstall-domain-unavailable-user-absent", "uninstall", noDomain, noService, true, nil},
 		{"uninstall-domain-unavailable-user-denied", "uninstall", noDomain, refused, false, []string{"user"}},
+		{"uninstall-not-signed-in-to-desktop", "uninstall", noDesktop, noService, true, nil},
 		{"stop-gui-io-error", "stop", ioFailure, absent, false, []string{"gui"}},
 		{"uninstall-user-file-error", "uninstall", absent, missingFile, true, []string{"user"}},
 		{"stop-both-absent", "stop", absent, absent, false, nil},
