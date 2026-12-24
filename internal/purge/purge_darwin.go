@@ -97,19 +97,30 @@ func Elevate(executable string) error {
 // account with its home, and the receipt store. Every step tolerates an
 // earlier partial run.
 func Root(machineLabel, machinePlist string) error {
-	if err := stopJob(hqLabel); err != nil {
+	users, err := dscl("-list", "/Users", "UniqueID")
+	if err != nil {
+		return fmt.Errorf("cannot list accounts: %s", users)
+	}
+	for _, uid := range personUIDs(users) {
+		if err := stopJob("gui/" + uid + "/" + hqSessionLabel); err != nil {
+			return err
+		}
+	}
+	if err := stopJob("system/" + hqLabel); err != nil {
 		return err
 	}
-	if err := stopJob(machineLabel); err != nil {
+	if err := stopJob("system/" + machineLabel); err != nil {
 		return err
 	}
-	for _, p := range []string{hqPlist, machinePlist} {
+	for _, p := range []string{hqSessionPlist, hqPlist, machinePlist} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
-	if err := os.RemoveAll(hqCode); err != nil {
-		return err
+	for _, p := range []string{hqCode, hqSessionDir} {
+		if err := os.RemoveAll(p); err != nil {
+			return err
+		}
 	}
 	if err := removeHQAccount(); err != nil {
 		return err
@@ -123,15 +134,15 @@ func loaded(target string) (bool, error) {
 		return true, nil
 	}
 	var exit *exec.ExitError
-	// launchctl exits 113 for a service, and 112 for a domain, that is absent.
-	if errors.As(err, &exit) && (exit.ExitCode() == 113 || exit.ExitCode() == 112) {
+	// launchctl exits 113 for a service, and 112 for a domain, that is absent,
+	// and 125 for the GUI domain of an account that is not signed in.
+	if errors.As(err, &exit) && slices.Contains([]int{113, 112, 125}, exit.ExitCode()) {
 		return false, nil
 	}
 	return false, fmt.Errorf("cannot read launchd job %s: %w", target, err)
 }
 
-func stopJob(label string) error {
-	target := "system/" + label
+func stopJob(target string) error {
 	on, err := loaded(target)
 	if err != nil || !on {
 		return err

@@ -86,6 +86,12 @@ flowchart LR
 | `~user/.config/agent-machine` | user | `0700` | `terminal` `client.key`, `client.pub` |
 | `~_agent-bot-hq/.config/agent-machine` | HQ account | `0700` | `agent-daemon` `client.key`, `client.pub`, pinned `daemon.pub` |
 
+Once HQ is bound to an account, Machine reads requests only from that
+account, the prefix owner and root, and disconnects every other account
+without reading from it. The debug client and an owner-presence pairing let
+every account in. Either way the signature on each request is what authorizes
+it.
+
 Windows keeps the named pipe. Linux uses the same prefix `var/` layout, with
 HQ in `agent-bot-hq`. Neither members nor the owner's `user` account can read
 the `agent-daemon` key (D6).

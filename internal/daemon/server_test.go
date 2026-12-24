@@ -75,6 +75,16 @@ func TestListenChannelModes(t *testing.T) {
 	}
 }
 
+// handleConn reads and answers one connection, as Serve does.
+func handleConn(conn net.Conn, g *Gate, priv ed25519.PrivateKey, peer func(net.Conn) (int, error), hooks Hooks) {
+	line, err := readRequest(conn)
+	uid := -1
+	if err == nil {
+		uid, err = peer(conn)
+	}
+	answer(conn, g, priv, uid, line, err, hooks)
+}
+
 func TestServeStatusSigned(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix socket permissions are not the Windows pipe")

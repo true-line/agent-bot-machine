@@ -9,22 +9,36 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"os"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/qwts/managed-machine/internal/diag"
 	"github.com/qwts/managed-machine/internal/members"
 )
 
+// peerConns is how many connections one local account may have waiting for
+// their request to be read. One that opens more is turned away and cannot use
+// up the room other accounts need.
+const peerConns = 32
+
 // Serve accepts one JSON line per connection, checks the peer and the
-// signature, and writes one signed JSON line back. It returns when ctx is
-// cancelled.
+// signature, and writes one signed JSON line back. Connections are read at
+// the same time, so a caller that sends nothing holds up nobody else, and
+// their requests are handled one at a time. It returns when ctx is
+// cancelled, once the request being handled is answered.
 func Serve(ctx context.Context, ln net.Listener, g *Gate, priv ed25519.PrivateKey, peer func(net.Conn) (int, error), hooks Hooks) error {
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()
 	}()
+	var turn sync.Mutex
+	// Kept locked, so no request starts after Serve returns.
+	defer turn.Lock()
+	slots := peerSlots{open: map[int]int{}}
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -33,25 +47,91 @@ func Serve(ctx context.Context, ln net.Listener, g *Gate, priv ed25519.PrivateKe
 			}
 			return err
 		}
-		handleConn(conn, g, priv, peer, hooks)
+		uid := -1
+		var peerErr error
+		if peer != nil {
+			if uid, peerErr = peer(conn); peerErr != nil {
+				uid = -1
+			}
+		}
+		if !g.admits(uid) || !slots.take(uid) {
+			_ = conn.Close()
+			continue
+		}
+		go func() {
+			defer slots.release(uid)
+			line, err := readRequest(conn)
+			if err == nil {
+				err = peerErr
+			}
+			turn.Lock()
+			defer turn.Unlock()
+			answer(conn, g, priv, uid, line, err, hooks)
+		}()
 	}
 }
 
-func handleConn(conn net.Conn, g *Gate, priv ed25519.PrivateKey, peer func(net.Conn) (int, error), hooks Hooks) {
+// admits reports whether Machine reads anything from this account. Once HQ is
+// bound to an account, that is HQ's account, the one Machine runs as, and
+// root; others are disconnected. The debug client runs in any account, and
+// the owner-presence pairing takes reports from other accounts, so those let
+// everyone in. The kernel names the account. File permissions cannot do this:
+// giving the socket to HQ's group needs root, and macOS keeps applying an
+// access rule to the old account after HQ is removed and set up again.
+func (g *Gate) admits(uid int) bool {
+	if g.Dir == "" || runtime.GOOS == "windows" || uid == 0 || uid == os.Geteuid() {
+		return true
+	}
+	if debug, err := debugClientEnabled(g.Dir); debug || err != nil {
+		return true
+	}
+	p, err := loadPairing(g.Dir)
+	if err != nil || p.OwnerPresenceRequired || !p.AgentDaemonBound {
+		return true // verify refuses with the reason
+	}
+	return uid == p.AgentDaemonUID
+}
+
+type peerSlots struct {
+	mu   sync.Mutex
+	open map[int]int
+}
+
+func (p *peerSlots) take(uid int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.open[uid] >= peerConns {
+		return false
+	}
+	p.open[uid]++
+	return true
+}
+
+func (p *peerSlots) release(uid int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.open[uid]--; p.open[uid] == 0 {
+		delete(p.open, uid)
+	}
+}
+
+func readRequest(conn net.Conn) ([]byte, error) {
+	_ = conn.SetDeadline(stage2aConnDeadline(time.Now(), ""))
+	return bufio.NewReader(io.LimitReader(conn, maxMessage)).ReadBytes('\n')
+}
+
+// answer handles one request, given its line or the error from reading it or
+// from identifying the peer, and closes the connection.
+func answer(conn net.Conn, g *Gate, priv ed25519.PrivateKey, uid int, line []byte, err error, hooks Hooks) {
 	async := false
 	defer func() {
 		if !async {
 			_ = conn.Close()
 		}
 	}()
+	// The time spent waiting for a turn does not count against the request.
 	started := time.Now()
 	_ = conn.SetDeadline(stage2aConnDeadline(started, ""))
-	reader := bufio.NewReader(io.LimitReader(conn, maxMessage))
-	line, err := reader.ReadBytes('\n')
-	uid := -1
-	if peer != nil && err == nil {
-		uid, err = peer(conn)
-	}
 	var res Response
 	var requestNonce string
 	if err != nil {
