@@ -53,6 +53,23 @@ const demoCask = `{"token":"demo","tap":"homebrew/cask","url":"https://dl.exampl
 	`"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",` +
 	`"artifacts":[{"uninstall":[{"quit":"com.example.demo"}]},{"app":["Demo.app"],"target":"/Applications/Demo.app"},{"zap":[{"trash":"~/x"}]}]}`
 
+const demoReceipt = `{"uninstall_flight_blocks":false,"uninstall_artifacts":[{"uninstall":[{"quit":"com.example.demo"}]},{"app":["Demo.app"]},{"zap":[{"trash":"~/x"}]}]}`
+
+// saveCask writes what Homebrew keeps about the installed version.
+func saveCask(t *testing.T, prefix, receipt, file string) {
+	t.Helper()
+	meta := filepath.Join(prefix, "Caskroom", "demo", ".metadata")
+	casks := filepath.Join(meta, "1.0", "20260101000000.000", "Casks")
+	if err := os.MkdirAll(casks, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, body := range map[string]string{filepath.Join(meta, "INSTALL_RECEIPT.json"): receipt, filepath.Join(casks, "demo.json"): file} {
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func demoMac(t *testing.T) (*Provider, *caskMac) {
 	t.Helper()
 	prefix, apps := t.TempDir(), t.TempDir()
@@ -64,6 +81,7 @@ func demoMac(t *testing.T) (*Provider, *caskMac) {
 	if err := os.WriteFile(filepath.Join(prefix, "bin", "brew"), nil, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	saveCask(t, prefix, demoReceipt, demoCask)
 	m := &caskMac{info: demoCask, version: "1.0", team: "AAAAAAAAAA", upgrade: func(m *caskMac) Result {
 		m.version = "2.0"
 		return Result{}
@@ -130,17 +148,42 @@ func TestCaskUpgradeRefusals(t *testing.T) {
 		}
 	}
 	for name, change := range map[string]func(*testing.T, *Provider, *caskMac){
-		"other tap":        swap("homebrew/cask", "example/tap"),
-		"no digest":        swap(strings.Repeat("a", 64), "no_check"),
-		"plain http":       swap("https://", "http://"),
-		"pinned":           swap(`"outdated":true`, `"outdated":true,"pinned":true`),
-		"not installed":    swap(`"installed":"1.0"`, `"installed":null`),
-		"pkg":              swap(`{"app":["Demo.app"],"target":"/Applications/Demo.app"}`, `{"pkg":["Demo.pkg"]}`),
-		"two apps":         swap(`{"zap"`, `{"app":["Other.app"]},{"zap"`),
-		"no app":           swap(`{"app":["Demo.app"],"target":"/Applications/Demo.app"},`, ``),
-		"renamed app":      swap(`"/Applications/Demo.app"`, `"/Applications/Else.app"`),
-		"uninstall script": swap(`{"quit":"com.example.demo"}`, `{"quit":"com.example.demo"},{"script":{"executable":"u.sh","sudo":true}}`),
-		"launchctl":        swap(`"quit":"com.example.demo"`, `"launchctl":"com.example.demo"`),
+		"other tap":          swap("homebrew/cask", "example/tap"),
+		"no digest":          swap(strings.Repeat("a", 64), "no_check"),
+		"plain http":         swap("https://", "http://"),
+		"pinned":             swap(`"outdated":true`, `"outdated":true,"pinned":true`),
+		"not installed":      swap(`"installed":"1.0"`, `"installed":null`),
+		"pkg":                swap(`{"app":["Demo.app"],"target":"/Applications/Demo.app"}`, `{"pkg":["Demo.pkg"]}`),
+		"two apps":           swap(`{"zap"`, `{"app":["Other.app"]},{"zap"`),
+		"no app":             swap(`{"app":["Demo.app"],"target":"/Applications/Demo.app"},`, ``),
+		"renamed app":        swap(`"/Applications/Demo.app"`, `"/Applications/Else.app"`),
+		"uninstall script":   swap(`{"quit":"com.example.demo"}`, `{"quit":"com.example.demo"},{"script":{"executable":"u.sh","sudo":true}}`),
+		"launchctl":          swap(`"quit":"com.example.demo"`, `"launchctl":"com.example.demo"`),
+		"cask dependency":    swap(`"sha256"`, `"depends_on":{"cask":["other"]},"sha256"`),
+		"formula dependency": swap(`"sha256"`, `"depends_on":{"macos":{},"formula":["jq"]},"sha256"`),
+		"old version runs a script": func(t *testing.T, p *Provider, _ *caskMac) {
+			saveCask(t, p.Prefix, strings.Replace(demoReceipt, `"quit":"com.example.demo"`, `"script":"u.sh"`, 1), demoCask)
+		},
+		"old version has flight blocks": func(t *testing.T, p *Provider, _ *caskMac) {
+			saveCask(t, p.Prefix, strings.Replace(demoReceipt, "false", "true", 1), demoCask)
+		},
+		"old version is another app": func(t *testing.T, p *Provider, _ *caskMac) {
+			saveCask(t, p.Prefix, strings.Replace(demoReceipt, "Demo.app", "Old.app", 1), `{}`)
+		},
+		"saved cask file disagrees": func(t *testing.T, p *Provider, _ *caskMac) {
+			saveCask(t, p.Prefix, demoReceipt, strings.Replace(demoCask, `"quit"`, `"delete"`, 1))
+		},
+		"saved cask file is Ruby": func(t *testing.T, p *Provider, _ *caskMac) {
+			dir := filepath.Join(p.Prefix, "Caskroom", "demo", ".metadata", "1.0", "20260101000000.000", "Casks")
+			if err := os.Rename(filepath.Join(dir, "demo.json"), filepath.Join(dir, "demo.rb")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"no receipt": func(t *testing.T, p *Provider, _ *caskMac) {
+			if err := os.Remove(filepath.Join(p.Prefix, "Caskroom", "demo", ".metadata", "INSTALL_RECEIPT.json")); err != nil {
+				t.Fatal(err)
+			}
+		},
 		"broken signature": func(_ *testing.T, _ *Provider, m *caskMac) { m.badSig = true },
 		"unsigned":         func(_ *testing.T, _ *Provider, m *caskMac) { m.team = "not set" },
 		"app is missing": func(t *testing.T, p *Provider, _ *caskMac) {
@@ -177,6 +220,7 @@ func TestCaskUpgradeRefusals(t *testing.T) {
 func TestInstalledMarksUpgradableCasks(t *testing.T) {
 	pkg := strings.Replace(strings.Replace(demoCask, `"demo"`, `"other"`, 1), `{"app":["Demo.app"],"target":"/Applications/Demo.app"}`, `{"pkg":["Demo.pkg"]}`, 1)
 	p, _ := scriptedProvider(t, map[string]Result{"info --json=v2 --installed": {Stdout: []byte(`{"casks":[` + demoCask + `,` + pkg + `]}`)}})
+	saveCask(t, p.Prefix, demoReceipt, `{}`)
 	got, err := p.Installed(context.Background())
 	if err != nil || len(got) != 2 || !got[0].Upgradable || got[1].Upgradable || !got[1].Outdated {
 		t.Fatalf("%#v %v", got, err)

@@ -440,6 +440,7 @@ type caskInfo struct {
 	Installed json.RawMessage              `json:"installed"`
 	Outdated  bool                         `json:"outdated"`
 	Pinned    bool                         `json:"pinned"`
+	DependsOn map[string]json.RawMessage   `json:"depends_on"`
 	Artifacts []map[string]json.RawMessage `json:"artifacts"`
 }
 

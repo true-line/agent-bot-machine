@@ -3,6 +3,7 @@ package brew
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -47,53 +48,135 @@ func upgradeApp(c *caskInfo, appDir string) (string, error) {
 	if u, err := url.Parse(strings.TrimSpace(c.URL)); err != nil || u.Scheme != "https" || u.Hostname() == "" {
 		return refuse("its download is not an https URL")
 	}
+	for _, kind := range []string{"cask", "formula"} {
+		if raw := c.DependsOn[kind]; len(raw) > 0 && string(raw) != "null" && string(raw) != "[]" {
+			return refuse("it depends on another %s", kind)
+		}
+	}
+	app, err := swappedApp(c.Artifacts, appDir)
+	if err != nil {
+		return refuse("%v", err)
+	}
+	return app, nil
+}
+
+// swappedApp is the one app in a cask's artifacts, when installing or
+// removing them moves that app and does nothing else but quit it.
+func swappedApp(artifacts []map[string]json.RawMessage, appDir string) (string, error) {
 	app := ""
-	for _, art := range c.Artifacts {
+	for _, art := range artifacts {
 		if len(art) == 0 {
-			return refuse("empty artifact stanza")
+			return "", errors.New("empty artifact stanza")
 		}
 		for kind, raw := range art {
 			switch kind {
 			case "app":
 				var names []string
 				if err := json.Unmarshal(raw, &names); err != nil || len(names) != 1 || app != "" || !validAppName(names[0]) {
-					return refuse("it does not install exactly one app")
+					return "", errNotOneApp
 				}
 				app = names[0]
 			case "target":
 				if err := checkAppTarget(art, raw, appDir); err != nil {
-					return refuse("%v", err)
+					return "", err
 				}
 			case "zap":
 				// Runs only when a person asks brew to zap the app.
 			case "uninstall":
 				var steps []map[string]json.RawMessage
 				if err := json.Unmarshal(raw, &steps); err != nil {
-					return refuse("malformed uninstall stanza")
+					return "", errors.New("malformed uninstall stanza")
 				}
 				for _, step := range steps {
 					for directive := range step {
 						if !upgradeStanzas[directive] {
-							return refuse("replacing the old version needs the uninstall step %q", directive)
+							return "", fmt.Errorf("replacing the old version needs the uninstall step %q", directive)
 						}
 					}
 				}
 			default:
-				return refuse("artifact %q requires administrator or non-app handling", kind)
+				return "", fmt.Errorf("artifact %q requires administrator or non-app handling", kind)
 			}
 		}
 	}
 	if app == "" {
-		return refuse("it does not install exactly one app")
+		return "", errNotOneApp
 	}
 	return app, nil
 }
 
-// caskUpgradable is the part of the upgrade policy that needs only brew's
-// own description. The signer is checked when the upgrade is planned.
-func caskUpgradable(c *caskInfo) error {
-	_, err := upgradeApp(c, "")
-	return err
+var errNotOneApp = errors.New("it does not install exactly one app")
+
+// installedApp is the one app the installed version put in place. An upgrade
+// starts by removing that version with the steps Homebrew saved when it was
+// installed, so those steps get the same check as the new version's.
+func (p *Provider) installedApp(token, appDir string) (string, error) {
+	refuse := func(format string, args ...any) (string, error) {
+		return "", fmt.Errorf("%w: refusing to upgrade cask %s: the installed version: %s", ErrCaskRefused, token, fmt.Sprintf(format, args...))
+	}
+	meta := filepath.Join(p.Prefix, "Caskroom", token, ".metadata")
+	body, err := os.ReadFile(filepath.Join(meta, "INSTALL_RECEIPT.json"))
+	if err != nil {
+		return refuse("Homebrew has no receipt for it")
+	}
+	var receipt struct {
+		FlightBlocks bool                         `json:"uninstall_flight_blocks"`
+		Artifacts    []map[string]json.RawMessage `json:"uninstall_artifacts"`
+	}
+	if err := json.Unmarshal(body, &receipt); err != nil {
+		return refuse("its Homebrew receipt is malformed")
+	}
+	if receipt.FlightBlocks {
+		return refuse("removing it runs a script")
+	}
+	app, err := swappedApp(receipt.Artifacts, appDir)
+	if err != nil {
+		return refuse("%v", err)
+	}
+	// Homebrew also loads the saved cask file. A Ruby one is code.
+	saved, err := filepath.Glob(filepath.Join(meta, "*", "*", "Casks", "*"))
+	if err != nil || len(saved) == 0 {
+		return refuse("Homebrew has no saved cask file for it")
+	}
+	for _, path := range saved {
+		if filepath.Ext(path) != ".json" {
+			return refuse("its saved cask file is not JSON")
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return refuse("its saved cask file can't be read")
+		}
+		var file struct {
+			Artifacts []map[string]json.RawMessage `json:"artifacts"`
+		}
+		if err := json.Unmarshal(body, &file); err != nil {
+			return refuse("its saved cask file is malformed")
+		}
+		if file.Artifacts == nil {
+			continue // Homebrew takes the steps from the receipt.
+		}
+		if same, err := swappedApp(file.Artifacts, appDir); err != nil || same != app {
+			return refuse("its saved cask file does more than swap %s", app)
+		}
+	}
+	return app, nil
+}
+
+// caskUpgradable is the part of the upgrade policy that needs no signature
+// check. The signer is checked when the upgrade is planned.
+func (p *Provider) caskUpgradable(c *caskInfo, appDir string) (string, error) {
+	app, err := upgradeApp(c, appDir)
+	if err != nil {
+		return "", err
+	}
+	old, err := p.installedApp(c.Token, appDir)
+	if err != nil {
+		return "", err
+	}
+	if old != app {
+		return "", fmt.Errorf("%w: refusing to upgrade cask %s: it replaces %s with %s", ErrCaskRefused, c.Token, old, app)
+	}
+	return app, nil
 }
 
 // planCaskUpgrade plans one brew upgrade of an installed app. The recipe
@@ -140,7 +223,7 @@ func (p *Provider) planCaskUpgrade(ctx context.Context, r Request) (*Resolution,
 		res.Installed, res.Version = true, installed
 		return res, nil
 	}
-	app, err := upgradeApp(info, appdir)
+	app, err := p.caskUpgradable(info, appdir)
 	if err != nil {
 		return nil, err
 	}
