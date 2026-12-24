@@ -20,10 +20,17 @@ type caskMac struct {
 	badSig, notarized   bool
 	upgrade             func(*caskMac) Result
 	calls               []string
+	// plist is what plutil finds in the app's Info.plist.
+	plist map[string]string
 }
 
 func (m *caskMac) run(_ context.Context, path string, args, _ []string) (Result, error) {
 	switch path {
+	case plutilPath:
+		if id, ok := m.plist[args[1]]; ok {
+			return Result{Stdout: []byte(id + "\n")}, nil
+		}
+		return Result{Exit: 1}, nil
 	case codesign.CodesignPath:
 		if args[0] == "-dv" {
 			return Result{Stderr: []byte("Authority=Developer ID Application: X (" + m.team + ")\nTeamIdentifier=" + m.team + "\n")}, nil
@@ -44,6 +51,8 @@ func (m *caskMac) run(_ context.Context, path string, args, _ []string) (Result,
 	case "--version":
 		return Result{Stdout: []byte("Homebrew 5.0.0\n")}, nil
 	case "info --json=v2 --cask demo":
+		return Result{Stdout: []byte(`{"casks":[` + m.info + `]}`)}, nil
+	case "info --json=v2 --installed":
 		return Result{Stdout: []byte(`{"casks":[` + m.info + `]}`)}, nil
 	case "fetch --cask demo":
 		return Result{}, nil
@@ -333,6 +342,42 @@ func TestCaskUpgradeWaitsForAnOpenApp(t *testing.T) {
 	}
 	if m, err := upgrade(t, func(*Provider, *caskMac) []string { return nil }); err == nil || m.version != "1.0" {
 		t.Errorf("no process list: %v", err)
+	}
+}
+
+func TestInstalledNamesSparkleApps(t *testing.T) {
+	const id = "com.example.demo"
+	for name, tc := range map[string]struct {
+		change func(*testing.T, *Provider, *caskMac)
+		want   string
+	}{
+		"sparkle":    {want: id},
+		"up to date": {func(_ *testing.T, _ *Provider, m *caskMac) { m.info = strings.Replace(m.info, "true", "false", 1) }, id},
+		"own domain": {func(_ *testing.T, _ *Provider, m *caskMac) { m.plist["SUDefaultsDomain"] = "group.demo" }, "group.demo"},
+		"odd domain": {func(_ *testing.T, _ *Provider, m *caskMac) { m.plist["SUDefaultsDomain"] = "a/../b" }, ""},
+		"no checksum": {func(_ *testing.T, _ *Provider, m *caskMac) {
+			m.info = strings.Replace(m.info, strings.Repeat("a", 64), "no_check", 1)
+		}, ""},
+		"other owner":      {func(_ *testing.T, p *Provider, _ *caskMac) { p.Writable = func(string) bool { return false } }, ""},
+		"no Info.plist id": {func(_ *testing.T, _ *Provider, m *caskMac) { m.plist = nil }, ""},
+		"another updater": {func(t *testing.T, p *Provider, _ *caskMac) {
+			if err := os.RemoveAll(filepath.Join(p.AppDir, "Demo.app", "Contents")); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
+	} {
+		p, m := demoMac(t)
+		m.plist = map[string]string{"CFBundleIdentifier": id}
+		if err := os.MkdirAll(filepath.Join(p.AppDir, "Demo.app", "Contents", "Frameworks", "Sparkle.framework"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if tc.change != nil {
+			tc.change(t, p, m)
+		}
+		got, err := p.Installed(context.Background())
+		if err != nil || len(got) != 1 || got[0].SparkleID != tc.want {
+			t.Errorf("%s: %#v %v", name, got, err)
+		}
 	}
 }
 
