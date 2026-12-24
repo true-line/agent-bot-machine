@@ -14,16 +14,19 @@ sudo chown -R "$admin:admin" /opt/homebrew
 root="$(git rev-parse --show-toplevel)"
 sudo cp -R "$root" "$home/src"
 sudo chown -R "$admin:staff" "$home/src"
-# The toolchains stay where the runner has them.
+# rustup writes to its own directories, so the account gets copies of them.
+for dir in .cargo .rustup; do
+    sudo cp -cR "$HOME/$dir" "$home/$dir"
+    sudo chown -R "$admin:staff" "$home/$dir"
+done
 chmod o+x "$HOME"
-chmod -R o+rX "$HOME/.cargo" "$HOME/.rustup" "$HOME/hostedtoolcache" 2>/dev/null || true
-tools="$(dirname "$(command -v go)"):$(dirname "$(command -v cargo)")"
+chmod -R o+rX "$HOME/hostedtoolcache"
 run="$(mktemp /private/tmp/separate-admin.XXXXXX)"
 trap 'sudo rm -f "$run"' EXIT
 {
     echo 'set -euo pipefail'
-    printf 'export GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted GITHUB_SHA=%q RUSTUP_HOME=%q PATH=%q\n' \
-        "$GITHUB_SHA" "$HOME/.rustup" "/opt/homebrew/bin:$tools:/usr/bin:/bin:/usr/sbin:/sbin"
+    printf 'export GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted GITHUB_SHA=%q PATH=%q\n' \
+        "$GITHUB_SHA" "$home/.cargo/bin:$(dirname "$(command -v go)"):/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     cat <<'PROBE'
 cd "$HOME/src"
 mkdir -p "$HOME/Library/Keychains"
