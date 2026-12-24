@@ -278,10 +278,6 @@ func runService(ctx context.Context, root, requiredIdentity string) error {
 		ln.Close()
 		return err
 	}
-	if err := limitChannel(dir); err != nil {
-		ln.Close()
-		return fmt.Errorf("limit who can connect to Machine: %w", err)
-	}
 	gate := &Gate{Pairing: pairing, Dir: dir}
 	catalog, err := loadPinnedCatalog(dir)
 	if err != nil {

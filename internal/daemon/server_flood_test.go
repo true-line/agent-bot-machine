@@ -3,6 +3,7 @@ package daemon
 import (
 	"bufio"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,8 +19,42 @@ import (
 	"github.com/qwts/managed-machine/internal/diag"
 )
 
-// Every account on the Mac can connect to the channel, so a program that is
-// not paired must not be able to hold up the ones that are.
+func TestOnlyHQsAccountIsReadOnceBound(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the named pipe has its own access list")
+	}
+	root := t.TempDir()
+	dir := stateDir(root)
+	if _, err := ensureStateDirAndPeers(dir); err != nil {
+		t.Fatal(err)
+	}
+	const hq, stranger = 399399, 399400
+	g := &Gate{Dir: dir}
+	check := func(when string, strangers bool) {
+		t.Helper()
+		if !g.admits(hq) || !g.admits(0) || !g.admits(os.Geteuid()) {
+			t.Fatalf("%s: HQ, root or the owner was turned away", when)
+		}
+		if g.admits(stranger) != strangers {
+			t.Fatalf("%s: stranger admitted = %v", when, !strangers)
+		}
+	}
+	pub, _ := keyPair(t)
+	if _, err := EnrollClient(root, "agent-daemon", hex.EncodeToString(pub), publicFingerprint(pub)); err != nil {
+		t.Fatal(err)
+	}
+	check("not bound", true)
+	if err := os.WriteFile(agentDaemonUIDPath(dir), []byte(strconv.Itoa(hq)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check("bound", false)
+	if err := SetDebugClient(root, true); err != nil {
+		t.Fatal(err)
+	}
+	check("debug client on", true)
+}
+
+// A program that is not paired must not be able to hold up the ones that are.
 func TestSilentConnectionsDoNotHoldUpPairedRequests(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix socket")

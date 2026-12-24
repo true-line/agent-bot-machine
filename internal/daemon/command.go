@@ -421,9 +421,6 @@ func run(deps Deps, ctx cli.Context, args []string) (result cli.Result) {
 				d := diag.New(diag.DaemonCallerRefused, err.Error())
 				return cli.Result{Diagnostic: &d}
 			}
-			if err := limitChannel(stateDir(root)); err != nil {
-				return serviceFailed(fmt.Errorf("let the paired account connect to Machine: %w", err))
-			}
 			rec := output.New().Set("service", "agent-machine").Set("client", clientName).Set("state", "paired").Set("path", staged)
 			if bound != "" {
 				rec.Set("uid", bound)

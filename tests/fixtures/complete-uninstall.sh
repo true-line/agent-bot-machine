@@ -65,23 +65,20 @@ running() { sudo launchctl print "system/$label" > "$work/job" && grep -q 'state
 # install.sh trusts the tap by its public URL where Homebrew asks for that.
 if "$brew" commands --quiet | grep -qx trust; then has_trust=true; else has_trust=false; fi
 trusted() { { grep -rl true-line/agent-bot-machine "$HOME/.homebrew" "${XDG_CONFIG_HOME:-$HOME/.config}/homebrew" 2>/dev/null || true; } | grep .; }
-# macOS must refuse a program in another account, and let HQ's in once paired,
-# also after Machine restarts.
+# Once HQ is paired, Machine answers HQ's account and disconnects unrelated
+# ones, also after it restarts, and when HQ's account is created again.
 check_channel() {
-    local sock=$prefix/var/agent-machine/daemon.sock key
-    connects() { (cd / && sudo -u "$1" /usr/bin/nc -U "$sock" </dev/null >/dev/null 2>&1); }
-    connects _agent-bot-hq && fail 'an account can connect to Machine before it is paired'
+    local key
+    answers() { (cd / && printf '{}\n' | sudo -u "$1" /usr/bin/nc -U "$prefix/var/agent-machine/daemon.sock" 2>/dev/null) | grep -q MM_DAEMON; }
+    answers nobody || fail 'found no answer to compare with before pairing'
     key="$(openssl rand -hex 32)"
     "$mm" daemon pair --client agent-daemon --enroll "$key" \
         --fingerprint "$(printf %s "$key" | xxd -r -p | shasum -a 256 | cut -d' ' -f1)" --json
-    ls -le "$sock"
-    connects _agent-bot-hq || fail 'the paired account cannot connect to Machine'
-    connects nobody && fail 'an unrelated account can connect to Machine'
+    answers _agent-bot-hq || fail 'Machine does not answer the paired account'
+    if answers nobody; then fail 'Machine answers an unrelated account'; fi
     sudo launchctl kickstart -k "system/$label"
-    wait_for connects _agent-bot-hq
-    sleep 1 # the socket exists for a moment before its access rule does
-    connects nobody && fail 'an unrelated account can connect to Machine after a restart'
-    return 0
+    wait_for answers _agent-bot-hq
+    if answers nobody; then fail 'Machine answers an unrelated account after a restart'; fi
 }
 install_all() {
     if [[ "$has_trust" == true ]]; then

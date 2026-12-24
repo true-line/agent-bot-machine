@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,8 +21,8 @@ import (
 )
 
 // peerConns is how many connections one local account may have waiting for
-// their request to be read. Any account can connect, so one that opens more
-// is turned away and cannot use up the room other accounts need.
+// their request to be read. One that opens more is turned away and cannot use
+// up the room other accounts need.
 const peerConns = 32
 
 // Serve accepts one JSON line per connection, checks the peer and the
@@ -52,7 +54,7 @@ func Serve(ctx context.Context, ln net.Listener, g *Gate, priv ed25519.PrivateKe
 				uid = -1
 			}
 		}
-		if !slots.take(uid) {
+		if !g.admits(uid) || !slots.take(uid) {
 			_ = conn.Close()
 			continue
 		}
@@ -67,6 +69,27 @@ func Serve(ctx context.Context, ln net.Listener, g *Gate, priv ed25519.PrivateKe
 			answer(conn, g, priv, uid, line, err, hooks)
 		}()
 	}
+}
+
+// admits reports whether Machine reads anything from this account. Once HQ is
+// bound to an account, that is HQ's account, the one Machine runs as, and
+// root; others are disconnected. The debug client runs in any account, and
+// the owner-presence pairing takes reports from other accounts, so those let
+// everyone in. The kernel names the account. File permissions cannot do this:
+// giving the socket to HQ's group needs root, and macOS keeps applying an
+// access rule to the old account after HQ is removed and set up again.
+func (g *Gate) admits(uid int) bool {
+	if g.Dir == "" || runtime.GOOS == "windows" || uid == 0 || uid == os.Geteuid() {
+		return true
+	}
+	if debug, err := debugClientEnabled(g.Dir); debug || err != nil {
+		return true
+	}
+	p, err := loadPairing(g.Dir)
+	if err != nil || p.OwnerPresenceRequired || !p.AgentDaemonBound {
+		return true // verify refuses with the reason
+	}
+	return uid == p.AgentDaemonUID
 }
 
 type peerSlots struct {

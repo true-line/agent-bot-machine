@@ -249,7 +249,7 @@ a name exists.
 | | macOS | Linux | Windows |
 |---|---|---|---|
 | Service | per-user LaunchAgent of the prefix owner. A system LaunchDaemon needs root, which this daemon does not have | systemd user unit, `NoNewPrivileges=yes`, `ProtectSystem=strict`, `PrivateTmp=yes`. `ReadWritePaths` names only the Linuxbrew prefix, `~/.local` (npm and uv prefixes), `~/.cache`, `~/.npm` and `~/.config/agent-machine`; install creates the home-relative ones. A system unit needs root | service description written for the developer account and not registered. Registering a Windows service needs an elevation this daemon does not have |
-| Channel | Unix socket in the Homebrew prefix `var/agent-machine` (`0755`). [Only HQ's account may connect](cross-account-channel.md#split-of-state) besides the prefix owner and root. Secrets stay in the prefix owner's `~/.config/agent-machine` (`0700`). `daemon.pub` is published next to the socket as `0644`. The user auto-enrolls on first use; `pair --enroll` is for agent-daemon and re-key. No shared drop. | Unix socket in the Linuxbrew prefix `var/agent-machine`, `0755` / `0666` | Named pipe, DACL for that account only |
+| Channel | Unix socket in the Homebrew prefix `var/agent-machine` (`0755` / `0666`). Machine [disconnects accounts other than HQ's](cross-account-channel.md#split-of-state). Secrets stay in the prefix owner's `~/.config/agent-machine` (`0700`). `daemon.pub` is published next to the socket as `0644`. The user auto-enrolls on first use; `pair --enroll` is for agent-daemon and re-key. No shared drop. | Unix socket in the Linuxbrew prefix `var/agent-machine`, same modes | Named pipe, DACL for that account only |
 | Peer identity | `getpeereid` must succeed (local process). The pairing key authorizes; the UID does not have to match the daemon account. | `SO_PEERCRED`, same rule | named-pipe client process token SID, which must match the daemon process |
 | Scope | Homebrew prefix, `/Applications` (admin group) | Homebrew/Linuxbrew or user prefixes | winget user scope, user prefixes |
 
@@ -311,7 +311,7 @@ or `--user NAME` is given; a bound key is refused from any other account
   no shell is involved.
 - State directory is owned by the daemon account (`0700`/`0600`). The
   channel socket lives in the package-manager prefix `var/agent-machine`
-  (`0755`) with `daemon.pub` at `0644`.
+  (`0755`/`0666`) with `daemon.pub` at `0644`.
 - Receipts record the account an operation ran as and who asked (soul, agent,
   harness, or the Terminal client) and a nullable `session_id`. Receipts, digests and manifests never hold
   command output or secrets.
