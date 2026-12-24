@@ -287,7 +287,7 @@ func caskComplete(item Item) bool {
 // to a notarized one.
 func caskUnsigned(item Item) bool {
 	return item.Provider == brew.Name && item.Cask != "" && len(item.Options) == 1 &&
-		(item.Options[0] == brew.ActionUpgrade || item.Options[0] == brew.ActionInstall) &&
+		(item.Options[0] == brew.ActionUpgrade || item.Options[0] == brew.ActionUpgradeClosed || item.Options[0] == brew.ActionInstall) &&
 		item.AppName == "" && item.TeamID == "" && item.URLHosts == "" && item.HomepageHosts == "" && !item.AllowRollingURL
 }
 

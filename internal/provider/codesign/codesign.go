@@ -116,7 +116,7 @@ func inspect(ctx context.Context, run provider.Runner, env []string, bundle stri
 }
 
 // NotarizedWithEnv checks that Apple notarized bundle. It asks codesign, not
-// Gatekeeper, because Gatekeeper names no source while it is switched off.
+// spctl, which refused a notarized app when the LaunchDaemon ran it.
 func NotarizedWithEnv(ctx context.Context, run provider.Runner, env []string, bundle string) error {
 	res, err := run(ctx, CodesignPath, []string{"--verify", "--check-notarization", "-R=notarized", bundle}, env)
 	if err != nil {
