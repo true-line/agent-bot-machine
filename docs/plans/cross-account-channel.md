@@ -82,9 +82,15 @@ flowchart LR
 | Path | Owner | Mode | Contents |
 |---|---|---|---|
 | `~admin/.config/agent-machine` | prefix owner | `0700` | `daemon.keychain-db`, `peers/*`, private seed after migrate |
-| `$HOMEBREW_PREFIX/var/agent-machine` | prefix owner | `0755` | `daemon.sock` `0666`, `daemon.pub` `0644` |
+| `$HOMEBREW_PREFIX/var/agent-machine` | prefix owner | `0755` | `daemon.sock` (see below), `daemon.pub` `0644` |
 | `~user/.config/agent-machine` | user | `0700` | `terminal` `client.key`, `client.pub` |
 | `~_agent-bot-hq/.config/agent-machine` | HQ account | `0700` | `agent-daemon` `client.key`, `client.pub`, pinned `daemon.pub` |
+
+On macOS the socket is `0600` with an access rule for the one account HQ is
+bound to, so other programs cannot connect. It is `0666` while the debug
+client is on, when HQ is enrolled without an account, or with an
+owner-presence pairing. On Linux it stays `0666`. Either way the signature on
+each request is what authorizes it.
 
 Windows keeps the named pipe. Linux uses the same prefix `var/` layout, with
 HQ in `agent-bot-hq`. Neither members nor the owner's `user` account can read

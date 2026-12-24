@@ -65,6 +65,24 @@ running() { sudo launchctl print "system/$label" > "$work/job" && grep -q 'state
 # install.sh trusts the tap by its public URL where Homebrew asks for that.
 if "$brew" commands --quiet | grep -qx trust; then has_trust=true; else has_trust=false; fi
 trusted() { { grep -rl true-line/agent-bot-machine "$HOME/.homebrew" "${XDG_CONFIG_HOME:-$HOME/.config}/homebrew" 2>/dev/null || true; } | grep .; }
+# macOS must refuse a program in another account, and let HQ's in once paired,
+# also after Machine restarts.
+check_channel() {
+    local sock=$prefix/var/agent-machine/daemon.sock key
+    connects() { (cd / && sudo -u "$1" /usr/bin/nc -U "$sock" </dev/null >/dev/null 2>&1); }
+    connects _agent-bot-hq && fail 'an account can connect to Machine before it is paired'
+    key="$(openssl rand -hex 32)"
+    "$mm" daemon pair --client agent-daemon --enroll "$key" \
+        --fingerprint "$(printf %s "$key" | xxd -r -p | shasum -a 256 | cut -d' ' -f1)" --json
+    ls -le "$sock"
+    connects _agent-bot-hq || fail 'the paired account cannot connect to Machine'
+    connects nobody && fail 'an unrelated account can connect to Machine'
+    sudo launchctl kickstart -k "system/$label"
+    wait_for connects _agent-bot-hq
+    sleep 1 # the socket exists for a moment before its access rule does
+    connects nobody && fail 'an unrelated account can connect to Machine after a restart'
+    return 0
+}
 install_all() {
     if [[ "$has_trust" == true ]]; then
         "$brew" trust https://github.com/true-line/agent-bot-machine.git
@@ -77,6 +95,7 @@ install_all() {
     wait_for test -S "$prefix/var/agent-machine/daemon.sock"
     plan="$("$mm" members plan --json | jq -r '.. | .plan_id? // empty' | head -1)"
     sudo "$mm" members apply "$plan" --admin --json
+    check_channel
     printf 'file secret' | "$mm" secret put ci-file --store file
     printf 'keychain secret' | "$mm" secret put ci-keychain --store keychain
     # Stands in for "agent-bot-hq service install": same paths and account.
