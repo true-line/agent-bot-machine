@@ -182,6 +182,12 @@ func recipeOptions(item Item, option string) (map[string]string, error) {
 	if caskRecipe(item) && item.Provider != brew.Name {
 		return nil, errCaskProvider
 	}
+	if caskUpgradeOnly(item) {
+		if option != brew.ActionUpgrade {
+			return nil, errCaskFields
+		}
+		return map[string]string{"cask": item.Cask, "action": brew.ActionUpgrade}, nil
+	}
 	if caskRecipe(item) && !caskComplete(item) {
 		return nil, errCaskFields
 	}
@@ -276,6 +282,13 @@ func caskComplete(item Item) bool {
 	return item.Cask != "" && item.AppName != "" && item.TeamID != "" && item.URLHosts != "" && item.HomepageHosts != ""
 }
 
+// caskUpgradeOnly reports a brew row that names a cask and no trust fields.
+// It can only upgrade: the installed app's own signer is the trust anchor.
+func caskUpgradeOnly(item Item) bool {
+	return item.Provider == brew.Name && item.Cask != "" && len(item.Options) == 1 && item.Options[0] == brew.ActionUpgrade &&
+		item.AppName == "" && item.TeamID == "" && item.URLHosts == "" && item.HomepageHosts == "" && !item.AllowRollingURL
+}
+
 func caskOptions(item Item) map[string]string {
 	opts := map[string]string{
 		"cask":           item.Cask,
@@ -347,7 +360,8 @@ func archiveOptions(item Item) map[string]string {
 // token, and a uv row its tool token. A brew cask row carries the cask
 // token, app name, team id, and hosts. That recipe is the only field set
 // sent to the provider. The request option stays a declared selector and is
-// not sent to npm or uv; a brew formula row acts on "upgrade" only. A privilege error from Plan does not call Apply.
+// not sent to npm or uv; a brew formula row, or a
+// brew row with only a cask token, acts on "upgrade" only. A privilege error from Plan does not call Apply.
 func applyWithProvider(ctx context.Context, item Item, option, target, stateDir string, impl provider.Provider) error {
 	opts, err := recipeOptions(item, option)
 	if err != nil {

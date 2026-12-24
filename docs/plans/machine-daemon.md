@@ -170,12 +170,25 @@ flowchart LR
   upgrades nothing. It runs off the accept loop, and a refresh waits for a
   running install. The reply line may be up to 1 MiB. Each package says
   whether Machine can upgrade it (`upgradable`): an outdated, unpinned
-  formula from `homebrew/core`.
+  formula from `homebrew/core`, or an outdated app that passes the cask
+  upgrade policy below, before its signer is checked.
 - Upgrading one formula uses `plan` and `apply` with a catalog row that
   declares the option `upgrade`. It keeps the saved plan and the receipt of an
   install, plans nothing when the formula is already current, and is refused
   for a formula that is missing, pinned or from another tap. A refused `apply`
   says why the package manager stopped, in one line of at most 300 characters.
+- Upgrading one installed app uses a brew row with only a `cask` token and
+  the single option `upgrade`. It carries no trust fields and can't install.
+  The trust anchor is the installed app: its Developer ID signature must be
+  intact, and the app must have the same Team ID after the upgrade. The cask
+  must come from `homebrew/cask`, unpinned, with an https download, a pinned
+  sha256, no cask or formula dependency, and exactly one app in
+  `/Applications`. Homebrew removes the old version with the steps it saved
+  at install time, so its receipt and saved cask file must name the same app
+  and need nothing but quitting it. A script, launchd job, file delete, pkg or
+  Ruby cask file is refused before anything changes. A new signer is
+  reported as a failure after the swap. `internal/provider/brew` tests replay
+  each refusal, and HQ's macOS check upgrades a real app through the service.
 - `catalog`: accept a signed catalog envelope from the paired agent-daemon.
 - Paired HQ device operations use the administrative
   [keyd device provider](../../keyd/README.md#managed-device-custody-on-macos).
@@ -596,7 +609,8 @@ provider plans exactly the pinned release, which the registry must publish,
 never its latest. A uv tool at the pin on another Python is reinstalled on
 the pinned one and verified with `uv tool list --show-python`. An npm or uv row without a pin, or `python` on another
 provider, is refused before a process starts. A brew cask row carries its
-cask token, app name, Team ID, url hosts, and homepage hosts. An app-copy
+cask token, app name, Team ID, url hosts, and homepage hosts; only a row
+whose single option is `upgrade` may carry the token alone. An app-copy
 (`vendor-dmg`) row carries its url, sha256, url hosts, app name, Team ID,
 version, and format. A winget row carries its `package_id` and never runs
 elevated, so machine scope (`global`) is refused with
