@@ -324,9 +324,6 @@ func (p *Provider) planCaskAction(ctx context.Context, r Request) (*Resolution, 
 	if !p.writable() {
 		return nil, fmt.Errorf("%w (%s); managed-machine never elevates or runs brew as another user", ErrPrivilege, p.Prefix)
 	}
-	if !p.appdirWritable(appdir) {
-		return nil, fmt.Errorf("%w (appdir %s is absent or not writable by the current user); managed-machine never elevates", ErrPrivilege, appdir)
-	}
 	info, err := p.readCask(ctx, token)
 	if err != nil {
 		return nil, err
@@ -338,7 +335,6 @@ func (p *Provider) planCaskAction(ctx context.Context, r Request) (*Resolution, 
 	res := &Resolution{Package: token, ProviderVersion: ver, Preconditions: []plan.Precondition{
 		{Kind: "software", Subject: Name, Requirement: "present at " + p.Prefix, Observed: ver},
 		{Kind: "privilege", Subject: "homebrew-prefix", Requirement: "writable by the current user", Observed: "writable"},
-		{Kind: "privilege", Subject: "appdir", Requirement: "writable by the current user", Observed: "writable"},
 	}}
 	if r.Options["action"] == ActionInstall && installed == "" {
 		return p.planNewCask(r, res, info, appdir)
@@ -349,6 +345,9 @@ func (p *Provider) planCaskAction(ctx context.Context, r Request) (*Resolution, 
 	}
 	app, err := p.caskUpgradable(info, appdir)
 	if err != nil {
+		return nil, err
+	}
+	if err := p.needAppDir(res, app, appdir); err != nil {
 		return nil, err
 	}
 	res.Version = info.Version
@@ -373,11 +372,27 @@ func (p *Provider) planCaskAction(ctx context.Context, r Request) (*Resolution, 
 	return res, nil
 }
 
+// needAppDir adds the Applications precondition to the plan of a cask with an
+// app. Command-line tools go into the prefix only.
+func (p *Provider) needAppDir(res *Resolution, app, appdir string) error {
+	if app == "" {
+		return nil
+	}
+	if !p.appdirWritable(appdir) {
+		return fmt.Errorf("%w (appdir %s is absent or not writable by the current user); managed-machine never elevates", ErrPrivilege, appdir)
+	}
+	res.Preconditions = append(res.Preconditions, plan.Precondition{Kind: "privilege", Subject: "appdir", Requirement: "writable by the current user", Observed: "writable"})
+	return nil
+}
+
 // planNewCask plans the first install of a cask under the same limits as an
 // upgrade. It never replaces an app that Homebrew did not install.
 func (p *Provider) planNewCask(r Request, res *Resolution, info *caskInfo, appdir string) (*Resolution, error) {
 	app, err := p.upgradeApp(info, appdir)
 	if err != nil {
+		return nil, err
+	}
+	if err := p.needAppDir(res, app, appdir); err != nil {
 		return nil, err
 	}
 	if app != "" {

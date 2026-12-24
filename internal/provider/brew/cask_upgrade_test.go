@@ -258,7 +258,7 @@ func TestCaskUpgradeOfTools(t *testing.T) {
 	p, m := demoMac(t)
 	m.info, m.team = tool(demoCask), "not set"
 	saveCask(t, p.Prefix, tool(demoReceipt), tool(demoCask))
-	if err := os.Remove(filepath.Join(p.AppDir, "Demo.app")); err != nil {
+	if err := os.RemoveAll(p.AppDir); err != nil { // tools need no Applications folder
 		t.Fatal(err)
 	}
 	if err := upgradeDemo(t, p); err != nil {
