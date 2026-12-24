@@ -13,8 +13,8 @@ class ManagedMachine < Formula
   homepage "https://github.com/true-line/agent-bot-machine"
   url "https://github.com/true-line/agent-bot-machine.git",
       using: :git,
-      tag:   "v0.12.10"
-  version "0.12.10"
+      tag:   "v0.12.11"
+  version "0.12.11"
   license "MIT"
 
   depends_on arch: :arm64
@@ -23,8 +23,8 @@ class ManagedMachine < Formula
   # Prebuilt portable Go core binary for darwin/arm64 (S6 R04, S8 D3).
   # Installed as bin/managed-machine; legacy Bash tree staged under libexec/legacy.
   resource "core" do
-    url "https://github.com/true-line/agent-bot-machine/releases/download/v0.12.10/managed-machine_0.12.10_darwin_arm64.tar.gz"
-    sha256 "943239d8eb25bdcca58deee4bf7f5190343e87ed7ef6249c11e3dfda8e28ee5b"
+    url "https://github.com/true-line/agent-bot-machine/releases/download/v0.12.11/managed-machine_0.12.11_darwin_arm64.tar.gz"
+    sha256 "4acfeff5ef80885edb4fc9ec6f145e11b6ff90ba13ce7f836fb27382cc642380"
   end
 
   STANDALONE_MARKERS = "/Library/Application Support/ai.true-line.agent-bot-hq/standalone"
