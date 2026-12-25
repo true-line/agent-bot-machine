@@ -348,7 +348,14 @@ func currentCaller(environ []string) (daemon.Caller, error) {
 func providers(name, target string) provider.Provider {
 	switch name {
 	case brew.Name:
-		return &brew.Provider{Prefix: brewPrefix(target), Run: brew.Exec, Environ: os.Environ}
+		return &brew.Provider{Prefix: brewPrefix(target), Run: brew.Exec, Environ: os.Environ,
+			Blocked: func() ([]string, error) {
+				home, err := os.UserHomeDir()
+				if err != nil {
+					return nil, err
+				}
+				return daemon.BlockedIn(home)()
+			}}
 	case uv.Name:
 		// The uv provider looks its tool up on the PATH and reads the
 		// index over https with the default client.

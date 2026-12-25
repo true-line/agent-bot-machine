@@ -127,6 +127,7 @@ func runProvider(root string, item Item) (provider.Provider, error) {
 			return nil, err
 		}
 		return &brew.Provider{
+			Blocked: BlockedIn(root),
 			Prefix:  brew.DefaultPrefix(runtime.GOOS + "/" + runtime.GOARCH),
 			Run:     brew.Exec,
 			Environ: func() []string { return env },

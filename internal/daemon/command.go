@@ -44,16 +44,21 @@ type Deps struct {
 	Reload func() error
 }
 
-// Command is `managed-machine daemon <run|install|start|stop|uninstall|status|receipts|pair|unpair|revoke-hq|verify-identity|guest-owner-permit>`.
+// Command is `managed-machine daemon <run|install|start|stop|uninstall|status|receipts|pair|unpair|revoke-hq|block|unblock|blocked|verify-identity|guest-owner-permit>`.
 func Command(deps Deps) cli.Command {
 	return cli.Command{
 		Name:    "daemon",
 		Summary: "install and run the per-user agent-machine executor",
-		Usage: `managed-machine daemon run|install|start|stop|uninstall|status|receipts|pair|unpair|revoke-hq|verify-identity|guest-owner-permit
-agent-machine daemon run|install|start|stop|uninstall|status|receipts|pair|unpair|revoke-hq|verify-identity|guest-owner-permit
+		Usage: `managed-machine daemon run|install|start|stop|uninstall|status|receipts|pair|unpair|revoke-hq|block|unblock|blocked|verify-identity|guest-owner-permit
+agent-machine daemon run|install|start|stop|uninstall|status|receipts|pair|unpair|revoke-hq|block|unblock|blocked|verify-identity|guest-owner-permit
 
 revoke-hq immediately disables the enrolled HQ on this Machine. It is a local
 administrative action. The terminal pairing and the device key are preserved.
+
+block NAME keeps a Homebrew package or app from being installed through
+Machine, whoever asks for it. unblock NAME allows it again, and blocked lists
+the names. A block holds for a package that would bring NAME in with it. What
+is installed already stays and is still updated.
 
 install writes the per-user unit, loads it, and waits until the socket
 accepts. start does the same when the unit already exists. stop unloads it.
@@ -120,6 +125,9 @@ func run(deps Deps, ctx cli.Context, args []string) (result cli.Result) {
 			return cli.Result{Diagnostic: command.UsageErr("verify-identity takes no arguments")}
 		}
 		return verifyPairedIdentity(deps)
+	}
+	if len(args) > 0 && (args[0] == "block" || args[0] == "unblock" || args[0] == "blocked") {
+		return blockCommand(deps, args)
 	}
 	if len(args) > 0 && args[0] == "first-hq" {
 		return firstHQ(deps, args[1:])
