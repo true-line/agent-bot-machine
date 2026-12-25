@@ -82,16 +82,25 @@ func (p *Provider) upgradeApp(c *caskInfo, appDir string) (string, error) {
 	if u, err := url.Parse(strings.TrimSpace(c.URL)); err != nil || u.Scheme != "https" || u.Hostname() == "" {
 		return refuse("", "its download is not an https URL")
 	}
-	for _, kind := range []string{"cask", "formula"} {
-		if raw := c.DependsOn[kind]; len(raw) > 0 && string(raw) != "null" && string(raw) != "[]" {
-			return refuse(WhyExtraSteps, "it depends on another %s", kind)
-		}
+	if kind := c.dependsOn(); kind != "" {
+		return refuse(WhyExtraSteps, "it depends on another %s", kind)
 	}
 	app, err := p.swappedApp(c.Artifacts, appDir)
 	if err != nil {
 		return refuse(WhyExtraSteps, "%v", err)
 	}
 	return app, nil
+}
+
+// dependsOn is the kind of package that installing the cask also brings in,
+// or "" when there is none.
+func (c *caskInfo) dependsOn() string {
+	for _, kind := range []string{"cask", "formula"} {
+		if raw := c.DependsOn[kind]; len(raw) > 0 && string(raw) != "null" && string(raw) != "[]" {
+			return kind
+		}
+	}
+	return ""
 }
 
 // linkKinds are the artifacts Homebrew installs as one symlink.
@@ -392,6 +401,9 @@ func (p *Provider) needAppDir(res *Resolution, app, appdir string) error {
 // planNewCask plans the first install of a cask under the same limits as an
 // upgrade. It never replaces an app that Homebrew did not install.
 func (p *Provider) planNewCask(r Request, res *Resolution, info *caskInfo, appdir string) (*Resolution, error) {
+	if err := p.refuseBlocked(info.names()...); err != nil {
+		return nil, err
+	}
 	app, err := p.upgradeApp(info, appdir)
 	if err != nil {
 		return nil, err
