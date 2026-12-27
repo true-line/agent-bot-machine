@@ -15,7 +15,9 @@ prefix=/opt/homebrew
 mm=$prefix/bin/managed-machine
 hq=$prefix/bin/agent-bot-hq
 tap=true-line/agent-bot-machine
-export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 PATH="$prefix/bin:$PATH"
+# An upgrade leaves the old version installed, as with install.sh. A complete
+# removal has to take it too.
+export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1 PATH="$prefix/bin:$PATH"
 work="$(mktemp -d)"
 trap 'code=$?; [[ $code == 0 ]] || { sudo launchctl list | grep -E "agent-?(bot|machine)"; ls -l /Library/LaunchDaemons; } || true; rm -rf "$work"; exit $code' EXIT
 step() { echo "--- $*"; }
@@ -89,14 +91,15 @@ check "$old"
 
 step 'Setup moves to the new version'
 "$hq" setup --json | jq -e '.machine == "reported"'
-new=dev.qwts.agent-machine
 tar -tzf "$archive" > "$work/files"
-if grep -q '^Agent-Bot Machine\.app/' "$work/files"; then new=ai.true-line.agent-bot-machine; fi
+if grep -q '^Agent-Bot Machine\.app/' "$work/files"; then new=ai.true-line.agent-bot-machine; else new=dev.qwts.agent-machine; fi
 check "$new"
 "$hq" setup --json | jq -e '.machine == "reported"'
 check "$new"
 
 step 'Remove everything'
+# Up to v0.12.14, which has no app, Machine refuses while an old version is left.
+[[ "$new" == ai.true-line.agent-bot-machine ]] || brew cleanup managed-machine
 "$mm" uninstall --all --yes
 ours > "$work/after"
 if comm -13 "$work/before" "$work/after" | grep .; then fail 'the removal left something behind'; fi

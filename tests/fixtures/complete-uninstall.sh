@@ -197,8 +197,12 @@ for round in first second; do
     grep -q 'ci-keychain (keychain)' "$work/warning" || fail 'the warning does not name the keychain secret'
     sudo launchctl print "system/$label" >/dev/null || fail 'the service stopped without agreement'
 
-    # The first round removes only the new service, the second one both.
-    if [[ "$round" == second ]]; then add_old_daemon; fi
+    # The first round removes only the new service. The second one also has the
+    # old service, and an older version that an upgrade left installed.
+    if [[ "$round" == second ]]; then
+        add_old_daemon
+        cp -R "$(cd "$prefix/opt/managed-machine" && pwd -P)" "$prefix/Cellar/managed-machine/0.0.1"
+    fi
     step "$round round: remove everything"
     echo remove | "$mm" uninstall --all --json
     snapshot "$work/after"

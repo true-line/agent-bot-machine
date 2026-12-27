@@ -181,11 +181,11 @@ func testHomebrewPackageUninstall(t *testing.T, keydTemplate, formula string, mi
 	}
 	receipt := filepath.Join(keg, "INSTALL_RECEIPT.json")
 	put(receipt, `{"source":{"tap":"other/tap"}}`, 0600)
-	if _, err := activeMachinePackage(core, []string{prefix}); err == nil {
+	if _, err := activeMachinePackage(core, []string{prefix}, false); err == nil {
 		t.Fatal("accepted another tap")
 	}
 	put(receipt, `{"source":{"tap":"true-line/agent-bot-machine"}}`, 0600)
-	if pkg, err := activeMachinePackage(core, []string{prefix}); err != nil || pkg.name != formula {
+	if pkg, err := activeMachinePackage(core, []string{prefix}, false); err != nil || pkg.name != formula {
 		t.Fatalf("select active formula %s: %v %v", formula, pkg, err)
 	}
 	if !isPackageKegBin(prefix, filepath.Dir(core)) || !isPackageProgram(prefix, core, false) {
@@ -195,10 +195,19 @@ func testHomebrewPackageUninstall(t *testing.T, keydTemplate, formula string, mi
 	if err := os.Mkdir(older, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := activeMachinePackage(core, []string{prefix}); err == nil {
+	if _, err := activeMachinePackage(core, []string{prefix}, false); err == nil {
 		t.Fatal("accepted multiple installed kegs")
 	}
-	if err := os.Remove(older); err != nil {
+	olderReceipt := filepath.Join(older, "INSTALL_RECEIPT.json")
+	put(olderReceipt, `{"source":{"tap":"other/tap"}}`, 0600)
+	if _, err := activeMachinePackage(core, []string{prefix}, true); err == nil {
+		t.Fatal("a complete removal accepted an older keg of another tap")
+	}
+	put(olderReceipt, `{"source":{"tap":"true-line/agent-bot-machine"}}`, 0600)
+	if pkg, err := activeMachinePackage(core, []string{prefix}, true); err != nil || pkg.name != formula {
+		t.Fatalf("a complete removal must take older kegs too: %v %v", pkg, err)
+	}
+	if err := os.RemoveAll(older); err != nil {
 		t.Fatal(err)
 	}
 	if !migrated {
@@ -210,7 +219,7 @@ func testHomebrewPackageUninstall(t *testing.T, keydTemplate, formula string, mi
 		if err := os.MkdirAll(unlinked, 0700); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := activeMachinePackage(core, []string{prefix}); err == nil {
+		if _, err := activeMachinePackage(core, []string{prefix}, false); err == nil {
 			t.Fatal("accepted an unlinked keg under the other formula name")
 		}
 		if err := os.Remove(unlinked); err != nil {
@@ -219,13 +228,13 @@ func testHomebrewPackageUninstall(t *testing.T, keydTemplate, formula string, mi
 	}
 	manual := filepath.Join(base, "managed-machine")
 	put(manual, "fixture", 0700)
-	if _, err := activeMachinePackage(manual, []string{prefix}); err == nil {
+	if _, err := activeMachinePackage(manual, []string{prefix}, false); err == nil {
 		t.Fatal("treated a staged copy as the installed executable")
 	}
-	if _, err := activeMachinePackage(core, []string{prefix, prefix}); err == nil {
+	if _, err := activeMachinePackage(core, []string{prefix, prefix}, false); err == nil {
 		t.Fatal("accepted conflicting installations")
 	}
-	if _, err := activeMachinePackage(core, []string{filepath.Join(base, "not-installed")}); err == nil {
+	if _, err := activeMachinePackage(core, []string{filepath.Join(base, "not-installed")}, false); err == nil {
 		t.Fatal("removed an unreceipted manual installation")
 	}
 	for _, label := range []string{darwinServiceLabel, darwinKeydServiceLabel} {
