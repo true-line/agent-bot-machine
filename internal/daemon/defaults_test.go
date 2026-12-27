@@ -116,6 +116,20 @@ func TestDefaultsNeverReportsAFailedReadAsUnset(t *testing.T) {
 	}
 }
 
+func TestDefaultsKnowsAnUnsetKeyWhateverMacOSCallsIt(t *testing.T) {
+	for domain, unset := range map[string]bool{"com.example.readable": true, "com.example.unreadable": false} {
+		res := handleDefaults(Request{Verb: defaultsVerb, Name: domain, Option: "autohide"}, func(_ context.Context, args ...string) (string, error) {
+			if args[0] == "export" && args[1] == "com.example.readable" {
+				return "<plist/>", nil
+			}
+			return "", errors.New("exit status 1: 2026-01-01 defaults[1:2]\nother words\n")
+		})
+		if res.OK != unset || unset && !strings.Contains(string(res.Body), `"exists":false`) || !unset && !strings.HasSuffix(res.Message, ": other words") {
+			t.Fatalf("%s: %#v %s", domain, res, res.Body)
+		}
+	}
+}
+
 func TestDefaultsKeepsAnEmptyString(t *testing.T) {
 	f := &fakeDefaults{values: map[string]string{}, types: map[string]string{}}
 	res := handleDefaults(Request{Verb: defaultsVerb, Name: "com.example.app", Option: "title", Target: "string:"}, f.run)
