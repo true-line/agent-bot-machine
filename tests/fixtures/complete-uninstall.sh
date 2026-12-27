@@ -82,7 +82,7 @@ still_paired() {
     wait_for answers _agent-bot-hq
     if answers nobody; then fail 'Machine answers an unrelated account'; fi
     [[ "$("$mm" secret get ci-file)" == 'file secret' ]] || fail 'the file secret is lost'
-    [[ "$("$mm" secret get ci-keychain)" == 'keychain secret' ]] || fail 'the keychain secret is lost'
+    [[ "$("$mm" secret get ci-keychain --store keychain)" == 'keychain secret' ]] || fail 'the keychain secret is lost'
 }
 check_name() {
     [[ ! -e "/Library/LaunchDaemons/$old_label.plist" ]] || fail 'the old LaunchDaemon is still there'
