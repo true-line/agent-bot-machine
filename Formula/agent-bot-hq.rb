@@ -5,9 +5,9 @@
 class AgentBotHq < Formula
   desc "Manage this Mac from a local web UI, through Agent-Bot Machine"
   homepage "https://github.com/true-line/agent-bot-hq"
-  url "https://github.com/true-line/agent-bot-hq/releases/download/v0.6.0/agent-bot-hq-0.6.0.tar.gz"
-  version "0.6.0"
-  sha256 "394361a879f1f77d5f4407fe4cc3b17958aee8077c21c29f9be13d3c5b5e4cdb"
+  url "https://github.com/true-line/agent-bot-hq/releases/download/v0.7.0/agent-bot-hq-0.7.0.tar.gz"
+  version "0.7.0"
+  sha256 "046a307314921572ce4badf2e0e015760ccdef020860d245b62529e9f304127a"
   license "MIT"
 
   depends_on macos: :sequoia
