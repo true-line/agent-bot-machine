@@ -17,6 +17,7 @@ cleanup() {
     security list-keychains -d user -s "${previous[@]}" || true
     security delete-keychain "$keychain" || true
     sudo security remove-trusted-cert -d "$work/cert.pem" || true
+    [[ ! -s "$work/trust-rule" ]] || sudo security authorizationdb write com.apple.trust-settings.admin < "$work/trust-rule" || true
     sudo security delete-certificate -c "Developer ID Application: Throwaway ($team)" /Library/Keychains/System.keychain || true
     rm -rf "$work"
 }
@@ -42,6 +43,9 @@ security unlock-keychain -p throwaway "$keychain"
 security import "$work/identity.p12" -k "$keychain" -P throwaway -f pkcs12 -T /usr/bin/codesign >/dev/null
 security set-key-partition-list -S apple-tool:,apple: -k throwaway "$keychain" >/dev/null
 security list-keychains -d user -s "$keychain" "${previous[@]}"
+# Without this macOS asks for the change of trust on the screen, and waits.
+sudo security authorizationdb read com.apple.trust-settings.admin > "$work/trust-rule" 2>/dev/null
+sudo security authorizationdb write com.apple.trust-settings.admin allow
 sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$work/cert.pem"
 
 mkdir "$work/bin"

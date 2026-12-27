@@ -92,7 +92,8 @@ func installSystemDaemon(ctx cli.Context) (string, error) {
 	if _, err := os.Stat(executable); err != nil {
 		return "", fmt.Errorf("daemon executable %s: %w", executable, err)
 	}
-	app, err := installApp(executable)
+	// The package keeps the app beside its bin folder.
+	app, err := purge.InstallApp(filepath.Join(filepath.Dir(filepath.Dir(executable)), appName))
 	if err != nil {
 		return "", err
 	}

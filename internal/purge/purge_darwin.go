@@ -130,14 +130,42 @@ func Root() error {
 
 const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
-// RegisterApp makes an app known in every desktop login. macOS looks there
-// for the app that a launchd job names, when the job is first loaded.
-func RegisterApp(app string) error { return inDesktops(lsregister, "-f", app) }
+// InstallApp copies the app that names Machine's service to appDir and makes it
+// known in every desktop login. macOS looks there for the app that a launchd
+// job names, when the job is first loaded. It reports false when the package
+// has no app.
+func InstallApp(source string) (bool, error) {
+	if info, err := os.Lstat(source); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	} else if !info.IsDir() {
+		return false, fmt.Errorf("%s is not an app", source)
+	}
+	if err := os.RemoveAll(appDir); err != nil {
+		return false, err
+	}
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		return false, err
+	}
+	app := filepath.Join(appDir, filepath.Base(source))
+	for _, args := range [][]string{
+		{"/usr/bin/ditto", "--noextattr", "--noqtn", source, app},
+		{"/usr/sbin/chown", "-R", "root:wheel", appDir},
+		{"/bin/chmod", "-R", "u=rwX,go=rX", appDir},
+		{"/usr/bin/codesign", "--verify", "--strict", app},
+	} {
+		if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
+			return false, fmt.Errorf("install %s: %s: %w", filepath.Base(app), strings.TrimSpace(string(out)), err)
+		}
+	}
+	return true, inDesktops(lsregister, "-f", app)
+}
 
 // App removes the app that names Machine's service, also from what macOS
 // knows in every desktop login.
 func App() error {
-	apps, err := filepath.Glob(filepath.Join(AppDir, "*.app"))
+	apps, err := filepath.Glob(filepath.Join(appDir, "*.app"))
 	if err != nil {
 		return err
 	}
@@ -146,7 +174,7 @@ func App() error {
 			return err
 		}
 	}
-	return os.RemoveAll(AppDir)
+	return os.RemoveAll(appDir)
 }
 
 // inDesktops runs a command as each person who is signed in to the desktop.

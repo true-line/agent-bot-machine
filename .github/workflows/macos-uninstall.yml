@@ -74,6 +74,7 @@ jobs:
       - name: Compare the Mac before installation and after managed-machine uninstall --all
         run: bash tests/fixtures/source-homebrew-uninstall.sh --all
       - name: Run the release's signing script with a throwaway certificate
+        timeout-minutes: 8
         run: bash tests/sign-darwin-macos.sh
   separate-admin-removal:
     name: Install and remove everything as a Homebrew admin who is not signed in to the desktop

@@ -56,14 +56,21 @@ installed="$(brew list --versions managed-machine | awk '{print $2}')"
 formula_version="$version"
 [[ "$installed" != "$version" ]] || formula_version="$version.1"
 formula="$(brew --repository "$tap")/Formula/managed-machine.rb"
-python3 -I - "$root" "$archive" "$formula_version" "$(git -C "$root" rev-parse HEAD)" "$formula" <<'PY'
+# Homebrew can't clone the shallow, detached checkout of a workflow.
+mkdir "$work/source"
+git -C "$root" archive HEAD | tar -x -C "$work/source"
+git -C "$work/source" init -q
+git -C "$work/source" add -A -f
+git -C "$work/source" -c user.name=ci -c user.email=ci@invalid -c commit.gpgsign=false commit -qm 'The release under test'
+git -C "$work/source" tag "v$version"
+python3 -I - "$root" "$archive" "$formula_version" "$work/source" "$version" "$formula" <<'PY'
 import hashlib, pathlib, re, sys
-root, archive, version, commit, out = sys.argv[1:]
+root, archive, version, source, tag, out = sys.argv[1:]
 text = pathlib.Path(root, "Formula/managed-machine.rb").read_text()
 digest = hashlib.sha256(pathlib.Path(archive).read_bytes()).hexdigest()
 for old, new in (
     (r'url "https://github\.com/true-line/agent-bot-machine\.git",\n(\s+)using: :git,\n\s+tag:\s+"[^"]+"',
-     rf'url "file://{root}",\n\1using: :git,\n\1revision: "{commit}"'),
+     rf'url "file://{source}",\n\1using: :git,\n\1tag:   "v{tag}"'),
     (r'^  version "[^"]+"', f'  version "{version}"'),
     (r'url "https://github\.com/[^"]+_darwin_arm64\.tar\.gz"\n(\s+)sha256 "[0-9a-f]{64}"',
      rf'url "file://{archive}"\n\1sha256 "{digest}"'),
