@@ -105,6 +105,8 @@ compare() {
     # time. In ~/Library, look only where a removal deletes things.
     comm -23 "$work/before" "$1" | awk '
         /^(system|user) job / || /^\/private\/(var|tmp|etc\/cups\/certs)/ { next }
+        # macOS writes a crash or usage report under a hidden name first.
+        /^\/Library\/Logs\/DiagnosticReports\// { next }
         /^\/Users\/[^\/]*\/Library\// && !/^\/Users\/[^\/]*\/Library\/(LaunchAgents|Keychains)\// { next }
         /\/com\.apple\./ { next }
         { print }' > "$work/lost"
