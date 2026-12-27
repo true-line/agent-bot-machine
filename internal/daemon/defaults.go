@@ -87,6 +87,16 @@ func checkDefaults(req Request) (string, string) {
 
 type defaultsRunner func(ctx context.Context, args ...string) (string, error)
 
+// lastLine is the last line of what a tool printed, short enough to show.
+func lastLine(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(s[strings.LastIndexByte(s, '\n')+1:])
+	if r := []rune(s); len(r) > 200 {
+		s = string(r[:200])
+	}
+	return s
+}
+
 // handleDefaults reads, or writes and then reads back, one default.
 func handleDefaults(req Request, run defaultsRunner) Response {
 	if id, msg := checkDefaults(req); id != "" {
@@ -111,9 +121,14 @@ func handleDefaults(req Request, run defaultsRunner) Response {
 			got.Value = strings.TrimRight(v, "\n")
 		}
 	}
-	// Only defaults' own "does not exist" means the default is not set. Any
-	// other failed read is refused, so HQ never shows a guess.
-	missing := err != nil && !got.Exists && strings.Contains(err.Error(), "does not exist")
+	// A default is not set when defaults says so, or when it cannot find the
+	// key but can read the domain: the words differ between macOS versions.
+	// Any other failed read is refused, so HQ never shows a guess.
+	missing := err != nil && !got.Exists && state == "read"
+	if missing && !strings.Contains(err.Error(), "does not exist") {
+		_, unreadable := run(ctx, "export", req.Name, "-")
+		missing = unreadable == nil
+	}
 	if err != nil && (state == "written" || !missing) {
 		if state == "written" {
 			// The write ran but its value could not be read back: never a
@@ -121,7 +136,7 @@ func handleDefaults(req Request, run defaultsRunner) Response {
 			got = DefaultsValue{Domain: req.Name, Key: req.Option}
 			state = "unconfirmed"
 		} else {
-			return refused(diag.DaemonPlanFailed, "defaults read failed")
+			return refused(diag.DaemonPlanFailed, "defaults read failed: "+lastLine(err.Error()))
 		}
 	}
 	body, err := json.Marshal(got)

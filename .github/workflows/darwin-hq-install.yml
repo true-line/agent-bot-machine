@@ -100,6 +100,10 @@ jobs:
         env:
           GOTOOLCHAIN: local
         run: go test -count=1 -race ./internal/daemon ./internal/members -run '^(TestHarnessOwnerProofCannotAuthorizeAnotherAction|TestHarnessAccountProtectedApply|TestDarwinHarnessPlanCommandBindsInstalledRolesAndCurrentBuild|TestApplyNeedsAMatchingUnexpiredApproval|TestUpgradeApplyDispatchKeepsDistinctPairedPurposes)$'
+      - name: Read settings that were never set
+        env:
+          GOTOOLCHAIN: local
+        run: go test -count=1 -v ./internal/daemon -run '^TestDefaultsReadsUnsetKeysOnThisMac$'
       - name: Fetch the reviewed signed Machine release for optional hardware qualification
         if: inputs.device_release_version != '' || inputs.device_archive_sha256 != '' || inputs.device_homebrew_install
         shell: bash
