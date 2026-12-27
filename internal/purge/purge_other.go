@@ -13,7 +13,7 @@ func Inspect(string) (Inventory, error) { return Inventory{}, errDarwin }
 func Elevate(string) error { return errDarwin }
 
 // Root is macOS only.
-func Root(string, string) error { return errDarwin }
+func Root() error { return errDarwin }
 
 // User is macOS only.
 func User(string, string) error { return errDarwin }

@@ -23,6 +23,7 @@ revision="$(git rev-parse HEAD)"
 mkdir -p "$work/source" "$work/tap/Formula"
 CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$version" -o "$work/source/managed-machine" ./cmd/managed-machine
 "$root/scripts/build-darwin-keyd" "$work/source/agent-bot-keyd"
+"$root/scripts/build-darwin-app" "$version" "$work/source"
 printf '%s\n' "$revision" > "$work/source/RELEASE_COMMIT"
 archive="$work/managed-machine-$version.tar.gz"
 tar -czf "$archive" -C "$work" source
@@ -39,6 +40,7 @@ class ManagedMachine < Formula
     bin.install "managed-machine", "agent-bot-keyd"
     bin.install_symlink "managed-machine" => "agent-machine"
     libexec.install "RELEASE_COMMIT"
+    prefix.install "Agent-Bot Machine.app"
   end
 
   def post_install

@@ -144,7 +144,10 @@ func purgeSystem() (string, error) {
 	if err := checkPackageLaunchGrant(); err != nil {
 		return "", err
 	}
-	if err := purge.Root(darwinServiceLabel, SystemDaemonPath); err != nil {
+	if err := removeSystemDaemons(); err != nil {
+		return "", err
+	}
+	if err := purge.Root(); err != nil {
 		return "", err
 	}
 	return "absent", nil

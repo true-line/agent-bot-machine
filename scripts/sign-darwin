@@ -36,6 +36,8 @@ archive="managed-machine_${version}_darwin_arm64.tar.gz"
 tar -xzf "$unsigned/$archive" -C "$tree"
 
 "$root/scripts/build-darwin-keyd" "$tree/agent-bot-keyd"
+"$root/scripts/build-darwin-app" "$version" "$tree"
+app="Agent-Bot Machine.app"
 
 if "$public_release"; then
     identity="$(bash "$root/scripts/verify-public-darwin-publisher" --identity "$SIGN_KEYCHAIN" "$team")"
@@ -49,7 +51,9 @@ sign_clis() {
     codesign --force --timestamp --options runtime --keychain "$SIGN_KEYCHAIN" \
         -s "$identity" -i "$signing_id" "$tree/managed-machine" || return 1
     codesign --force --timestamp --options runtime --keychain "$SIGN_KEYCHAIN" \
-        -s "$identity" -i "ai.true-line.agent-bot-keyd" "$tree/agent-bot-keyd"
+        -s "$identity" -i "ai.true-line.agent-bot-keyd" "$tree/agent-bot-keyd" || return 1
+    codesign --force --timestamp --options runtime --keychain "$SIGN_KEYCHAIN" \
+        -s "$identity" "$tree/$app"
 }
 if "$public_release"; then
     sign_clis >/dev/null 2>&1 || { echo 'Public macOS signing failed' >&2; exit 1; }
@@ -57,9 +61,12 @@ else
     sign_clis
 fi
 
-for name in managed-machine agent-bot-keyd; do
-    expected_id="$signing_id"
-    [[ "$name" != agent-bot-keyd ]] || expected_id=ai.true-line.agent-bot-keyd
+for name in managed-machine agent-bot-keyd "$app"; do
+    case "$name" in
+        managed-machine) expected_id="$signing_id" ;;
+        agent-bot-keyd) expected_id=ai.true-line.agent-bot-keyd ;;
+        *) expected_id=ai.true-line.agent-bot-machine.app ;;
+    esac
     codesign --verify --strict "$tree/$name"
     details="$(codesign -dv --verbose=2 "$tree/$name" 2>&1)"
     grep -Fq "Authority=Developer ID Application: " <<<"$details"
@@ -71,6 +78,7 @@ done
 if "$public_release"; then bash "$root/scripts/verify-public-darwin-publisher" --tree "$tree"; fi
 mkdir -p "$work/payload"
 cp "$tree/managed-machine" "$tree/agent-bot-keyd" "$work/payload/"
+ditto "$tree/$app" "$work/payload/$app"
 ditto -c -k "$work/payload" "$work/cli.zip"
 submit=(xcrun notarytool submit "$work/cli.zip" --key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID"
         --issuer "$NOTARY_ISSUER_ID" --wait --timeout 30m --output-format json)

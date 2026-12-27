@@ -25,6 +25,8 @@ const (
 	hqHome         = "/var/agent-bot-hq"
 	hqRole         = "Agent Bot HQ"
 	hqFormula      = "agent-bot-hq"
+	// AppDir holds root's copy of the app macOS names Machine's service after.
+	AppDir = "/Library/Application Support/agent-bot-machine"
 	// receiptStore holds root's record of applied account plans.
 	receiptStore = "/private/var/db/managed-machine"
 	// keydService prefixes every login keychain item agent-bot-keyd makes.

@@ -10,14 +10,19 @@ cp "$root/scripts/verify-public-darwin-publisher" "$work/scripts/"
 verify="$work/scripts/verify-public-darwin-publisher"
 policy="$work/.github/macos-public-publisher-sha256"
 : > "$policy"
-for name in managed-machine agent-bot-keyd; do printf '%s' synthetic-approved-leaf > "$work/tree/$name"; done
+app='Agent-Bot Machine.app'
+for name in managed-machine agent-bot-keyd "$app"; do printf '%s' synthetic-approved-leaf > "$work/tree/$name"; done
 cat > "$work/bin/codesign" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 file="${!#}" name="${!#}"; name="${name##*/}"
 case "$1:$2" in
     --verify:--strict)
-        if [[ "$name" == managed-machine ]]; then id=ai.true-line.agent-bot-machine; else id=ai.true-line.agent-bot-keyd; fi
+        case "$name" in
+            managed-machine) id=ai.true-line.agent-bot-machine ;;
+            agent-bot-keyd) id=ai.true-line.agent-bot-keyd ;;
+            *) id=ai.true-line.agent-bot-machine.app ;;
+        esac
         req="${3#-R=}"
         [[ "$req" == *'anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'* &&
             "$req" == *'certificate leaf[subject.OU] = "Z5DM34QS5U"'* &&
@@ -90,13 +95,13 @@ refused --identity fixture.keychain Z5DM34QS5U
 
 "$verify" --tree "$work/tree"
 if [[ "$(uname -s)" == Darwin ]]; then NATIVE_EXTRACTION=1 "$verify" --tree "$work/tree"; fi
-(cd "$work/tree" && tar -czf "$work/archive.tar.gz" managed-machine agent-bot-keyd)
+(cd "$work/tree" && tar -czf "$work/archive.tar.gz" managed-machine agent-bot-keyd "$app")
 "$verify" --archive "$work/archive.tar.gz"
-for name in managed-machine agent-bot-keyd; do
+for name in managed-machine agent-bot-keyd "$app"; do
     REJECT="$name" refused --tree "$work/tree"
     printf '%s' unreviewed-leaf-with-same-publisher > "$work/tree/$name"
     refused --tree "$work/tree"
-    (cd "$work/tree" && tar -czf "$work/archive.tar.gz" managed-machine agent-bot-keyd)
+    (cd "$work/tree" && tar -czf "$work/archive.tar.gz" managed-machine agent-bot-keyd "$app")
     refused --archive "$work/archive.tar.gz"
     printf '%s' synthetic-approved-leaf > "$work/tree/$name"
 done

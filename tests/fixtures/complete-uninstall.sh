@@ -9,7 +9,10 @@ prefix=/opt/homebrew
 brew=$prefix/bin/brew
 mm=$prefix/bin/managed-machine
 tap=true-line/agent-bot-machine
-label=dev.qwts.agent-machine
+label=ai.true-line.agent-bot-machine
+old_label=dev.qwts.agent-machine
+app='/Library/Application Support/agent-bot-machine/Agent-Bot Machine.app'
+app_id=ai.true-line.agent-bot-machine.app
 hq=ai.true-line.agent-bot-hq-core
 session=ai.true-line.agent-bot-hq-session
 desktop="$(stat -f %u /dev/console)"
@@ -38,7 +41,37 @@ snapshot() {
         security dump-keychain "$(security default-keychain -d user | tr -d ' "')" | grep '"svce"' | sort -u | sed 's/^ */item /' || true
     } | sort -u > "$1"
 }
+# What macOS knows about the app in the desktop login, where it looks up the
+# name of a background service.
+app_known() {
+    sudo launchctl asuser "$desktop" sudo -u "#$desktop" \
+        /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -dump > "$work/apps"
+    grep -q "$app_id" "$work/apps"
+}
+# Releases up to v0.12.14 ran the LaunchDaemon under the per-user agent's
+# label. An install must replace that job, or two services share the socket.
+add_old_daemon() {
+    sudo tee "/Library/LaunchDaemons/$old_label.plist" >/dev/null <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>$old_label</string>
+<key>ProgramArguments</key><array><string>/bin/sleep</string><string>100000</string></array>
+<key>RunAtLoad</key><true/>
+</dict></plist>
+PLIST
+    sudo launchctl bootstrap system "/Library/LaunchDaemons/$old_label.plist"
+}
+check_name() {
+    [[ ! -e "/Library/LaunchDaemons/$old_label.plist" ]] || fail 'the old LaunchDaemon is still there'
+    if sudo launchctl print "system/$old_label" >/dev/null 2>&1; then fail 'the old service still runs'; fi
+    [[ "$(plutil -extract AssociatedBundleIdentifiers raw "/Library/LaunchDaemons/$label.plist")" == "$app_id" ]] || fail 'the service does not name its app'
+    [[ "$(stat -f %Su "$app")" == root ]] || fail 'root does not own the app'
+    codesign --verify --strict "$app"
+    app_known || fail 'macOS does not know the app in the desktop login'
+}
 compare() {
+    if app_known; then fail 'macOS still knows the app'; fi
     if sudo launchctl print "gui/$desktop/$session" >/dev/null 2>&1; then fail 'the login helper still runs'; fi
     if trusted; then fail 'Homebrew still trusts the tap'; fi
     comm -13 "$work/before" "$1" > "$work/new"
@@ -87,7 +120,12 @@ install_all() {
     fi
     "$brew" install --formula "$tap/managed-machine"
     "$mm" daemon install
+    add_old_daemon
     sudo "$mm" system-daemon install
+    check_name
+    # Installing again is how an upgrade restarts the service.
+    sudo "$mm" system-daemon install
+    check_name
     wait_for running
     wait_for test -S "$prefix/var/agent-machine/daemon.sock"
     plan="$("$mm" members plan --json | jq -r '.. | .plan_id? // empty' | head -1)"
