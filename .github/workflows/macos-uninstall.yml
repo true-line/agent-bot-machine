@@ -14,6 +14,9 @@ on:
       - 'keyd/**'
       - 'scripts/build-darwin-app'
       - 'scripts/build-darwin-keyd'
+      - 'scripts/sign-darwin'
+      - 'scripts/verify-darwin-clis'
+      - 'tests/sign-darwin-macos.sh'
       - 'tests/fixtures/*homebrew-uninstall*.sh'
       - 'tests/fixtures/complete-uninstall.sh'
       - 'tests/fixtures/as-separate-homebrew-admin.sh'
@@ -70,6 +73,8 @@ jobs:
           cache: false
       - name: Compare the Mac before installation and after managed-machine uninstall --all
         run: bash tests/fixtures/source-homebrew-uninstall.sh --all
+      - name: Run the release's signing script with a throwaway certificate
+        run: bash tests/sign-darwin-macos.sh
   separate-admin-removal:
     name: Install and remove everything as a Homebrew admin who is not signed in to the desktop
     runs-on: xcode-27
