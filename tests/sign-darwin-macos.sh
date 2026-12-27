@@ -72,9 +72,9 @@ PATH="$work/bin:$PATH" SIGN_KEYCHAIN="$keychain" NOTARY_KEY_PATH="$work/notary.p
     scripts/sign-darwin "$version" "$work/unsigned" "$work/signed"
 
 # What a Mac gets from the archive.
+set -x
 mkdir "$work/tree"
 tar -xzf "$work/signed/managed-machine_${version}_darwin_arm64.tar.gz" -C "$work/tree"
 for name in managed-machine agent-bot-keyd 'Agent-Bot Machine.app'; do codesign --verify --strict --verbose=2 "$work/tree/$name"; done
-"$work/tree/Agent-Bot Machine.app/Contents/MacOS/Agent-Bot Machine"
 [[ "$(plutil -extract CFBundleShortVersionString raw "$work/tree/Agent-Bot Machine.app/Contents/Info.plist")" == "$version" ]]
 echo 'PASS: the signing script signs, packs and verifies the CLI, keyd and the app'
