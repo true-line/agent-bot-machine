@@ -1,0 +1,52 @@
+# Upgrade a Mac from the published Machine and HQ to a signed Machine.
+# Version cut calls this with the signed draft before it tags a release. On a
+# pull request the published archive stands in for the draft, to try the script.
+name: Release upgrade
+on:
+  workflow_call:
+    inputs:
+      cut:
+        description: Commit the signed draft was built from
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - '.github/workflows/release-upgrade.yml'
+      - 'tests/release-upgrade-macos.sh'
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    name: Upgrade from the published release on ${{ matrix.host }} (${{ matrix.admin }} admin)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {admin: desktop, host: macos-15}
+          - {admin: terminal-only, host: xcode-27}
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.cut || github.sha }}
+          persist-credentials: false
+      - name: Download the signed draft that verify checked
+        if: inputs.cut
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-darwin
+          path: signed-darwin
+      - name: Take the published archive instead
+        if: ${{ !inputs.cut }}
+        run: |
+          url="$(sed -nE 's|^ *url "(https://[^"]+_darwin_arm64\.tar\.gz)"$|\1|p' Formula/managed-machine.rb)"
+          mkdir signed-darwin
+          curl -fsSL --proto '=https' --proto-redir '=https' -o "signed-darwin/${url##*/}" "$url"
+      - name: Upgrade, check the service and the pairing, and remove everything
+        env:
+          ADMIN: ${{ matrix.admin }}
+        run: |
+          check=(bash tests/release-upgrade-macos.sh signed-darwin/*.tar.gz)
+          if [[ "$ADMIN" == terminal-only ]]; then check=(bash tests/fixtures/as-separate-homebrew-admin.sh "${check[@]}"); fi
+          "${check[@]}"

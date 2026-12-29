@@ -191,9 +191,28 @@ jobs:
       - name: Verify all five signed-cut archives against the tested build
         run: |
           go run ./cmd/mm-release verify-signed -unsigned "$RUNNER_TEMP/cut-dist" -signed "$RUNNER_TEMP/cut-signed" -team Z5DM34QS5U -require-keyd
+      # The upgrade job gets the verified archive, and no token that can write.
+      - name: Hand the signed darwin archive to the upgrade check
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-darwin
+          path: ${{ runner.temp }}/cut-signed/managed-machine_*_darwin_arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  # A failed upgrade from the published release stops the tag, so nothing is
+  # published.
+  upgrade:
+    needs: [identify, verify]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-upgrade.yml
+    with:
+      cut: ${{ github.event.workflow_run.head_sha }}
 
   tag:
-    needs: [identify, verify]
+    needs: [identify, verify, upgrade]
     environment: version-cut
     permissions:
       contents: read

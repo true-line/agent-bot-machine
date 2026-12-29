@@ -491,6 +491,6 @@ const machineTap = brew.MachineTap
 func verifyHomebrewRemovalPrefix(prefix, home string) error {
 	return brew.VerifyMachineRemovalPrefix(prefix, minimalEnv(home, nil))
 }
-func uninstallHomebrewFormula(prefix, name, home string) error {
-	return brew.UninstallMachineFormula(prefix, name, minimalEnv(home, nil))
+func uninstallHomebrewFormula(prefix, name, home string, everyVersion bool) error {
+	return brew.UninstallMachineFormula(prefix, name, minimalEnv(home, nil), everyVersion)
 }

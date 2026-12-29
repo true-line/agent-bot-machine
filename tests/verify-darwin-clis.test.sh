@@ -5,7 +5,8 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/bin" "$work/tree"
-touch "$work/tree/managed-machine" "$work/tree/agent-bot-keyd"
+app='Agent-Bot Machine.app'
+touch "$work/tree/managed-machine" "$work/tree/agent-bot-keyd" "$work/tree/$app"
 
 cat >"$work/bin/codesign" <<'STUB'
 #!/usr/bin/env bash
@@ -16,6 +17,7 @@ printf '%s\n' "$name" >>"$CALLS"
 case "$name" in
     managed-machine) id=ai.true-line.agent-bot-machine ;;
     agent-bot-keyd) id=ai.true-line.agent-bot-keyd ;;
+    'Agent-Bot Machine.app') id=ai.true-line.agent-bot-machine.app ;;
     *) exit 1 ;;
 esac
 req="${4#-R=}"
@@ -45,8 +47,8 @@ verify() {
 }
 
 verify none 0
-[[ "$(cat "$CALLS")" == $'managed-machine\nagent-bot-keyd' ]]
-for name in managed-machine agent-bot-keyd; do
+[[ "$(cat "$CALLS")" == $'managed-machine\nagent-bot-keyd\nAgent-Bot Machine.app' ]]
+for name in managed-machine agent-bot-keyd "$app"; do
     if verify "$name" 5 >"$work/output" 2>&1; then
         echo "accepted a rejected $name" >&2
         exit 1
@@ -56,4 +58,4 @@ for name in managed-machine agent-bot-keyd; do
     verify "$name" 1
     [[ "$(grep -cx "$name" "$CALLS")" == 2 ]]
 done
-echo 'PASS: both standalone executables require a successful notarized Developer ID verdict'
+echo 'PASS: both executables and the app require a successful notarized Developer ID verdict'

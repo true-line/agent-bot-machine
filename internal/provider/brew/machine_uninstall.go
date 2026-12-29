@@ -75,11 +75,15 @@ func VerifyMachineRemovalPrefix(prefix string, env []string) error {
 	return nil
 }
 
-func UninstallMachineFormula(prefix, name string, env []string) error {
+func UninstallMachineFormula(prefix, name string, env []string, everyVersion bool) error {
 	if name != MachineFormula && name != LegacyMachineFormula {
 		return errors.New("unknown Machine Homebrew formula")
 	}
-	cmd := exec.Command(filepath.Join(prefix, "bin", "brew"), "uninstall", "--formula", MachineTap+"/"+name)
+	args := []string{"uninstall", "--formula", MachineTap + "/" + name}
+	if everyVersion {
+		args = append(args, "--force")
+	}
+	cmd := exec.Command(filepath.Join(prefix, "bin", "brew"), args...)
 	cmd.Env = append(append(env, Env...), "HOMEBREW_NO_AUTOREMOVE=1")
 	if err := cmd.Run(); err != nil {
 		return errors.New("Homebrew could not remove the Machine formula; its user services were uninstalled")

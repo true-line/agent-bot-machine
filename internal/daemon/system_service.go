@@ -12,13 +12,34 @@ import (
 // (UserName), because Homebrew refuses root and Machine never runs as root.
 // keyd stays a per-user LaunchAgent: it needs the owner's login session for
 // the Secure Enclave and its keychain items.
-const SystemDaemonPath = "/Library/LaunchDaemons/" + darwinServiceLabel + ".plist"
+const SystemDaemonPath = "/Library/LaunchDaemons/" + SystemDaemonLabel + ".plist"
 
-// SystemDaemonLabel is the launchd label of both the system daemon and the
-// per-user agent it replaces; only one of them is loaded at a time.
-const SystemDaemonLabel = darwinServiceLabel
+// SystemDaemonLabel is the launchd label of the system daemon. Up to v0.12.14
+// it was the per-user agent's label. macOS never renames a signed job it has
+// already listed under the certificate holder's name, so the job that names
+// the app needs a label of its own.
+const SystemDaemonLabel = "ai.true-line.agent-bot-machine"
 
-func systemDaemonPlist(executable, user, home string) (string, error) {
+const legacySystemDaemonPath = "/Library/LaunchDaemons/" + darwinServiceLabel + ".plist"
+
+// The app that gives Machine's service its name in System Settings. The
+// package carries it, and root keeps its own copy next to HQ's code.
+const (
+	appBundleID = "ai.true-line.agent-bot-machine.app"
+	appName     = "Agent-Bot Machine.app"
+)
+
+// associatedApp is the launchd key that has macOS list a job under the app.
+// Without it, macOS lists a signed job under the certificate holder's name.
+const associatedApp = `	<key>AssociatedBundleIdentifiers</key>
+	<string>` + appBundleID + `</string>
+`
+
+func systemDaemonPlist(executable, user, home string, app bool) (string, error) {
+	named := ""
+	if app {
+		named = associatedApp
+	}
 	switch {
 	case !path.IsAbs(executable) || path.Clean(executable) != executable:
 		return "", fmt.Errorf("daemon executable %q must be a clean absolute path", executable)
@@ -39,7 +60,7 @@ func systemDaemonPlist(executable, user, home string) (string, error) {
 		<string>daemon</string>
 		<string>run</string>
 	</array>
-	<key>UserName</key>
+%s	<key>UserName</key>
 	<string>%s</string>
 	<key>GroupName</key>
 	<string>staff</string>
@@ -62,7 +83,7 @@ func systemDaemonPlist(executable, user, home string) (string, error) {
 	</dict>
 </dict>
 </plist>
-`, darwinServiceLabel, xmlEscape(executable), xmlEscape(user), xmlEscape(home), xmlEscape(executable)), nil
+`, SystemDaemonLabel, xmlEscape(executable), named, xmlEscape(user), xmlEscape(home), xmlEscape(executable)), nil
 }
 
 // stableHomebrewExecutable maps a versioned keg path such as

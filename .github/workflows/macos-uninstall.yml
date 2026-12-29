@@ -2,6 +2,7 @@ name: Native macOS Machine removal
 on:
   pull_request:
     paths:
+      - 'app/**'
       - 'cmd/managed-machine/**'
       - 'internal/cli/**'
       - 'internal/command/**'
@@ -11,7 +12,11 @@ on:
       - 'internal/statedir/**'
       - 'internal/provider/brew/**'
       - 'keyd/**'
+      - 'scripts/build-darwin-app'
       - 'scripts/build-darwin-keyd'
+      - 'scripts/sign-darwin'
+      - 'scripts/verify-darwin-clis'
+      - 'tests/sign-darwin-macos.sh'
       - 'tests/fixtures/*homebrew-uninstall*.sh'
       - 'tests/fixtures/complete-uninstall.sh'
       - 'tests/fixtures/as-separate-homebrew-admin.sh'
@@ -68,9 +73,12 @@ jobs:
           cache: false
       - name: Compare the Mac before installation and after managed-machine uninstall --all
         run: bash tests/fixtures/source-homebrew-uninstall.sh --all
+      - name: Run the release's signing script with a throwaway certificate
+        timeout-minutes: 8
+        run: bash tests/sign-darwin-macos.sh
   separate-admin-removal:
     name: Install and remove everything as a Homebrew admin who is not signed in to the desktop
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

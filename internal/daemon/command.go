@@ -189,7 +189,7 @@ func run(deps Deps, ctx cli.Context, args []string) (result cli.Result) {
 	if goos == "darwin" && SystemDaemonInstalled() {
 		switch verb {
 		case "install", "start", "stop", "uninstall":
-			return serviceFailed(fmt.Errorf("Machine runs as the system LaunchDaemon %s; use 'sudo managed-machine system-daemon uninstall' before %s", SystemDaemonPath, verb))
+			return serviceFailed(fmt.Errorf("Machine runs as the system LaunchDaemon %s; use 'sudo managed-machine system-daemon uninstall' before %s. If 'agent-bot-hq setup' ran this, HQ is too old for this Machine: run 'brew upgrade agent-bot-hq', then setup again", SystemDaemonPath, verb))
 		}
 	}
 	if identitySet && (verb != "run" || goos != "darwin" || !exactKey(requiredIdentity)) {

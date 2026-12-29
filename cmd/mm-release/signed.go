@@ -94,6 +94,16 @@ func repackCmd(args []string, stdout io.Writer) error {
 	return nil
 }
 
+// appFiles is Agent-Bot Machine.app as the signed archive carries it. The
+// value is each file's mode.
+var appFiles = map[string]int64{
+	"Agent-Bot Machine.app/Contents/Info.plist": 0o644,
+	appExecutable: 0o755,
+	"Agent-Bot Machine.app/Contents/_CodeSignature/CodeResources": 0o644,
+}
+
+const appExecutable = "Agent-Bot Machine.app/Contents/MacOS/Agent-Bot Machine"
+
 // readTree takes each file's mode from the unsigned archive rather than the
 // filesystem, which on Windows has no executable bit. The added custody helper
 // is private to the Homebrew prefix owner.
@@ -127,6 +137,8 @@ func readTree(root string, unsigned map[string]archiveEntry) ([]archiveEntry, er
 			mode = prev.Mode
 		} else if name == "agent-bot-keyd" {
 			mode = 0o700
+		} else if m, ok := appFiles[name]; ok {
+			mode = m
 		}
 		entries = append(entries, archiveEntry{Name: name, Mode: mode, Data: data})
 		return nil
@@ -141,8 +153,9 @@ func readTree(root string, unsigned map[string]archiveEntry) ([]archiveEntry, er
 // verifySignedCmd proves a signed dist is the deterministic build plus
 // signatures: the four other archives are byte-identical, and in the darwin
 // archive every file is identical except the two Mach-O binaries, which must
-// match outside their code signature and carry the expected Team ID. It
-// prints the signed darwin archive digest.
+// match outside their code signature and carry the expected Team ID. It may
+// add keyd and the app, whose programs must carry that Team ID too. It prints
+// the signed darwin archive digest.
 func verifySignedCmd(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("verify-signed", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -197,6 +210,11 @@ func verifySignedCmd(args []string, stdout io.Writer) error {
 	if _, ok := signedEntries["agent-bot-keyd"]; *requireKeyd && !ok {
 		return fmt.Errorf("%s: missing required custody helper agent-bot-keyd", darwinName)
 	}
+	for name := range appFiles {
+		if _, ok := signedEntries[name]; *requireKeyd && !ok {
+			return fmt.Errorf("%s: missing %s", darwinName, name)
+		}
+	}
 	if err := compareSignedDarwin(unsignedEntries, signedEntries, *team); err != nil {
 		return fmt.Errorf("%s: %w", darwinName, err)
 	}
@@ -244,7 +262,14 @@ func compareSignedDarwin(unsigned, signed map[string]archiveEntry, team string) 
 		if _, ok := unsigned[name]; ok {
 			continue
 		}
-		if name != "agent-bot-keyd" {
+		if mode, ok := appFiles[name]; ok {
+			if s.Mode != mode {
+				return fmt.Errorf("%s: mode %#o, want %#o", name, s.Mode, mode)
+			}
+			if name != appExecutable {
+				continue
+			}
+		} else if name != "agent-bot-keyd" {
 			return fmt.Errorf("signed archive adds unexpected file %s", name)
 		}
 		if err := machoTeam(s.Data, team); err != nil {

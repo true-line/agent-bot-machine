@@ -43,6 +43,10 @@ with open(path, "r+b") as fh:
 PY
     # Stand in for the second signed Mach-O produced on the macOS runner.
     cp "$work/tree/managed-machine" "$work/tree/agent-bot-keyd"
+    contents="$work/tree/Agent-Bot Machine.app/Contents"
+    mkdir -p "$contents/MacOS" "$contents/_CodeSignature"
+    cp "$work/tree/managed-machine" "$contents/MacOS/Agent-Bot Machine"
+    touch "$contents/Info.plist" "$contents/_CodeSignature/CodeResources"
     rm -rf "$out"
     (cd "$root" && GOTOOLCHAIN=local go run ./cmd/mm-release repack -dist "$work/unsigned" -tree "$work/tree" -out "$out") >/dev/null
     rm -rf "$work"
