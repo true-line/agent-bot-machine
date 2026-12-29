@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -21,6 +22,9 @@ func TestVersionCutUsesTrustedWorkflowRevision(t *testing.T) {
 	var doc workflowDoc
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(doc.Jobs["tag"].Needs, []any{"identify", "verify", "upgrade"}) {
+		t.Errorf("tag.needs = %v; a tag must wait for the upgrade from the published release", doc.Jobs["tag"].Needs)
 	}
 	for _, condition := range []string{
 		"github.ref == 'refs/heads/main'", "github.ref_protected",

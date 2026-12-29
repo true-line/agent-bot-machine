@@ -33,10 +33,11 @@ command and Machine running as a per-user LaunchAgent.
     reverses it. The blob opens only on the Mac that sealed it.
   - Agent accounts and agent sessions are refused (`Caller.RefuseClient`).
 - `sudo managed-machine system-daemon install|uninstall`, `system-daemon status`.
-  install writes `/Library/LaunchDaemons/dev.qwts.agent-machine.plist`
+  install writes `/Library/LaunchDaemons/ai.true-line.agent-bot-machine.plist`
   (root:wheel 0644) with `UserName` set to the Homebrew prefix owner, boots
-  out and removes the per-user LaunchAgent, then bootstraps and kickstarts
-  `system/dev.qwts.agent-machine`, without killing the process the load just
+  out and removes the per-user LaunchAgent and the LaunchDaemon of releases up
+  to v0.12.14 (`dev.qwts.agent-machine`), then bootstraps and kickstarts
+  `system/ai.true-line.agent-bot-machine`, without killing the process the load just
   started. The job runs as the prefix owner, never
   root, because Homebrew refuses root. The program path is the Homebrew `opt`
   link so upgrades keep working. keyd stays a per-user LaunchAgent. While the
@@ -61,7 +62,7 @@ command and Machine running as a per-user LaunchAgent.
 - On a Mac: put, get and delete round-trip for each store; the file store
   shows 0700/0600; enclave reports the Secure Enclave as unavailable in a VM.
 - After `sudo managed-machine system-daemon install`, `launchctl print
-  system/dev.qwts.agent-machine` shows the job running as the prefix owner,
+  system/ai.true-line.agent-bot-machine` shows the job running as the prefix owner,
   it survives logout and reboot, and `managed-machine daemon status` reports
   `scope=system` and `channel=signed`.
 - `tests/fixtures/complete-uninstall.sh` compares a macOS runner before

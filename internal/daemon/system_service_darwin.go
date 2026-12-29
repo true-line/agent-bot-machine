@@ -8,16 +8,42 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 
 	"github.com/qwts/managed-machine/internal/cli"
+	"github.com/qwts/managed-machine/internal/purge"
 )
 
 const darwinBrewPrefix = "/opt/homebrew"
 
+// systemDaemons are the launchd jobs the system daemon can be: the current
+// one, and the one an older version installed.
+var systemDaemons = []struct{ label, path string }{
+	{SystemDaemonLabel, SystemDaemonPath},
+	{darwinServiceLabel, legacySystemDaemonPath},
+}
+
 // SystemDaemonInstalled reports whether the system LaunchDaemon plist exists.
 func SystemDaemonInstalled() bool {
-	_, err := os.Lstat(SystemDaemonPath)
-	return err == nil
+	for _, d := range systemDaemons {
+		if _, err := os.Lstat(d.path); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// removeSystemDaemons stops and removes the system daemon under both labels.
+func removeSystemDaemons() error {
+	for _, d := range systemDaemons {
+		if err := purge.StopJob("system/" + d.label); err != nil {
+			return err
+		}
+		if err := os.Remove(d.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 // sudoOwner returns the prefix owner who invoked sudo. Machine is installed
@@ -66,7 +92,12 @@ func installSystemDaemon(ctx cli.Context) (string, error) {
 	if _, err := os.Stat(executable); err != nil {
 		return "", fmt.Errorf("daemon executable %s: %w", executable, err)
 	}
-	body, err := systemDaemonPlist(executable, owner.Username, filepath.Clean(owner.HomeDir))
+	// The package keeps the app beside its bin folder.
+	app, err := purge.InstallApp(filepath.Join(filepath.Dir(filepath.Dir(executable)), appName))
+	if err != nil {
+		return "", err
+	}
+	body, err := systemDaemonPlist(executable, owner.Username, filepath.Clean(owner.HomeDir), app)
 	if err != nil {
 		return "", err
 	}
@@ -78,15 +109,17 @@ func installSystemDaemon(ctx cli.Context) (string, error) {
 	if err := os.Remove(agent); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("remove per-user agent %s: %w", agent, err)
 	}
+	if err := removeSystemDaemons(); err != nil {
+		return "", err
+	}
 	if err := writeRootFile(SystemDaemonPath, []byte(body), 0o644); err != nil {
 		return "", err
 	}
-	_ = launchctl("bootout", "system/"+darwinServiceLabel)
 	if err := launchctl("bootstrap", "system", SystemDaemonPath); err != nil {
 		return "", fmt.Errorf("launchctl bootstrap system: %w", err)
 	}
 	// The load started it; -k would kill that new process.
-	if err := launchctl("kickstart", "system/"+darwinServiceLabel); err != nil {
+	if err := launchctl("kickstart", "system/"+SystemDaemonLabel); err != nil {
 		return "", fmt.Errorf("launchctl kickstart: %w", err)
 	}
 	return "running", nil
@@ -125,10 +158,10 @@ func uninstallSystemDaemon() (string, error) {
 	if _, err := sudoOwner(); err != nil {
 		return "", err
 	}
-	if err := launchctl("bootout", "system/"+darwinServiceLabel); err != nil {
+	if err := removeSystemDaemons(); err != nil {
 		return "", err
 	}
-	if err := os.Remove(SystemDaemonPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := purge.App(); err != nil {
 		return "", err
 	}
 	return "absent", nil
@@ -138,7 +171,9 @@ func systemDaemonStatus() (string, error) {
 	if !SystemDaemonInstalled() {
 		return "absent", nil
 	}
-	if launchctl("print", "system/"+darwinServiceLabel) != nil {
+	if !slices.ContainsFunc(systemDaemons, func(d struct{ label, path string }) bool {
+		return launchctl("print", "system/"+d.label) == nil
+	}) {
 		return "installed", nil
 	}
 	if SocketListening(ChannelSocket()) {

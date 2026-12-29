@@ -144,7 +144,10 @@ func purgeSystem() (string, error) {
 	if err := checkPackageLaunchGrant(); err != nil {
 		return "", err
 	}
-	if err := purge.Root(darwinServiceLabel, SystemDaemonPath); err != nil {
+	if err := removeSystemDaemons(); err != nil {
+		return "", err
+	}
+	if err := purge.Root(); err != nil {
 		return "", err
 	}
 	return "absent", nil
@@ -165,7 +168,10 @@ func removeMacPackage(deps Deps, executable string, prefixes []string, observe p
 	if !caller.DarwinAdmin {
 		return errors.New("run uninstall as the macOS Homebrew prefix administrator")
 	}
-	pkg, err := activeMachinePackage(executable, prefixes)
+	// An upgrade can leave older versions installed. Only a complete removal,
+	// which has begin, takes them too.
+	complete := observe.begin != nil
+	pkg, err := activeMachinePackage(executable, prefixes, complete)
 	if err != nil {
 		return err
 	}
@@ -185,7 +191,7 @@ func removeMacPackage(deps Deps, executable string, prefixes []string, observe p
 		return err
 	}
 	defer lock.Close()
-	if observe.begin != nil {
+	if complete {
 		if err := verifyHomebrewRemovalPrefix(prefix, caller.RegisteredHome); err != nil {
 			return err
 		}
@@ -210,7 +216,7 @@ func removeMacPackage(deps Deps, executable string, prefixes []string, observe p
 			return err
 		}
 	}
-	if err := uninstallHomebrewFormula(prefix, pkg.name, caller.RegisteredHome); err != nil {
+	if err := uninstallHomebrewFormula(prefix, pkg.name, caller.RegisteredHome, complete); err != nil {
 		return err
 	}
 	for _, path := range []string{"bin/managed-machine", "bin/agent-machine", "bin/agent-bot-keyd", "opt/managed-machine", "opt/agent-bot-machine"} {
@@ -227,7 +233,7 @@ func removeMacPackage(deps Deps, executable string, prefixes []string, observe p
 	return lock.Close()
 }
 
-func activeMachinePackage(executable string, prefixes []string) (homebrewMachinePackage, error) {
+func activeMachinePackage(executable string, prefixes []string, older bool) (homebrewMachinePackage, error) {
 	var selected homebrewMachinePackage
 	for _, prefix := range prefixes {
 		name, keg, err := machinePackageOpt(prefix)
@@ -238,7 +244,8 @@ func activeMachinePackage(executable string, prefixes []string) (homebrewMachine
 			continue
 		}
 		entries, err := os.ReadDir(filepath.Dir(keg))
-		if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(keg) {
+		active := slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == filepath.Base(keg) })
+		if err != nil || !active || len(entries) != 1 && !older {
 			return homebrewMachinePackage{}, errors.New("the Machine Cellar contains more than the active keg or cannot be inspected; reconcile old versions with Homebrew and retry")
 		}
 		if err := verifyOtherMachineRack(prefix, name, filepath.Dir(keg)); err != nil {
@@ -264,22 +271,11 @@ func activeMachinePackage(executable string, prefixes []string) (homebrewMachine
 		if err != nil || coreErr != nil || !core.Mode().IsRegular() || !os.SameFile(running, core) || selected.prefix != "" {
 			return homebrewMachinePackage{}, errors.New("run uninstall with the active Homebrew Machine executable; a staged, custom or second installation must be reconciled separately")
 		}
-		receipt := filepath.Join(keg, "INSTALL_RECEIPT.json")
-		info, err := os.Lstat(receipt)
-		if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
-			return homebrewMachinePackage{}, errors.New("cannot verify the Machine Homebrew receipt")
-		}
-		f, err := os.Open(receipt)
-		if err != nil {
-			return homebrewMachinePackage{}, err
-		}
-		var tab struct{ Source struct{ Tap string } }
-		dec := json.NewDecoder(io.LimitReader(f, 1<<20))
-		err = dec.Decode(&tab)
-		extra := dec.Decode(new(any))
-		f.Close()
-		if err != nil || extra != io.EOF || tab.Source.Tap != machineTap {
-			return homebrewMachinePackage{}, errors.New("Homebrew receipt does not identify the Machine tap")
+		// Homebrew removes a whole rack, so every version in it must be ours.
+		for _, entry := range entries {
+			if err := verifyMachineReceipt(filepath.Join(filepath.Dir(keg), entry.Name())); err != nil {
+				return homebrewMachinePackage{}, err
+			}
 		}
 		selected = homebrewMachinePackage{prefix: prefix, name: name}
 	}
@@ -287,6 +283,25 @@ func activeMachinePackage(executable string, prefixes []string) (homebrewMachine
 		return homebrewMachinePackage{}, errors.New("no verified Homebrew installation; for a manually installed binary, uninstall its user services first and remove only the reviewed binary from its original install prefix")
 	}
 	return selected, nil
+}
+
+func verifyMachineReceipt(keg string) error {
+	receipt := filepath.Join(keg, "INSTALL_RECEIPT.json")
+	info, err := os.Lstat(receipt)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
+		return errors.New("cannot verify the Machine Homebrew receipt")
+	}
+	f, err := os.Open(receipt)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	var tab struct{ Source struct{ Tap string } }
+	dec := json.NewDecoder(io.LimitReader(f, 1<<20))
+	if dec.Decode(&tab) != nil || dec.Decode(new(any)) != io.EOF || tab.Source.Tap != machineTap {
+		return errors.New("Homebrew receipt does not identify the Machine tap")
+	}
+	return nil
 }
 
 func machinePackageOpt(prefix string) (name, keg string, err error) {

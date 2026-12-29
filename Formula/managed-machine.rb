@@ -78,6 +78,8 @@ class ManagedMachine < Formula
       chmod 0755, bin / "managed-machine"
       bin.install "agent-bot-keyd"
       chmod 0700, bin / "agent-bot-keyd"
+      # Older releases have no app.
+      prefix.install "Agent-Bot Machine.app" if File.directory?("Agent-Bot Machine.app")
     end
     bin.install_symlink "managed-machine" => "agent-machine"
 

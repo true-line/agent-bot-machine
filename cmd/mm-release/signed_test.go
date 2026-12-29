@@ -345,6 +345,13 @@ func TestReleaseVerificationRequiresCustodyHelper(t *testing.T) {
 	}
 	entries = append(entries, archiveEntry{Name: "agent-bot-keyd", Mode: 0o700, Data: binary})
 	writeArchiveDist(t, signed, "1.2.3", entries)
+	if err := verifySignedCmd(args, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Agent-Bot Machine.app") {
+		t.Fatalf("new release without the app: %v", err)
+	}
+	for name, mode := range appFiles {
+		entries = append(entries, archiveEntry{Name: name, Mode: mode, Data: binary})
+	}
+	writeArchiveDist(t, signed, "1.2.3", entries)
 	if err := verifySignedCmd(args, &bytes.Buffer{}); err != nil {
 		t.Fatalf("new release with signed private helper: %v", err)
 	}

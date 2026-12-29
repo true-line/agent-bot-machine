@@ -2,7 +2,7 @@
 status: active
 overview: >-
   Ship the darwin core as a Developer ID signed and notarized managed-machine
-  CLI binary, with no .app bundle, no keychain-access-groups entitlement, and
+  CLI binary outside any .app bundle, no keychain-access-groups entitlement, and
   no Secure Enclave wrap; store the daemon key in a dedicated file keychain
   (`daemon.keychain-db`) with a self-only ACL. Merging a reviewed version PR starts signing. The release publishes the signed
   Homebrew digest with the five platform archives.
@@ -129,6 +129,23 @@ prompt. Owner direction (#446) accepts this trade-off in order to ship a
 plain CLI binary with no `.app` bundle.
 
 Signing runs on the version PR merge commit. The Homebrew pin comes from the verified signed Darwin archive.
+
+### The app that names the service
+
+macOS lists a Developer ID signed background service under the certificate
+holder's name, unless its launchd plist names an app of the same team with
+`AssociatedBundleIdentifiers`. So a release also ships `Agent-Bot Machine.app`
+(`app/`, identifier `ai.true-line.agent-bot-machine.app`), signed and notarized
+with the CLI. It holds no code that the service uses and does nothing when
+opened. The CLI stays a plain binary outside any bundle, as #446 directs.
+
+`system-daemon install` copies the app to
+`/Library/Application Support/agent-bot-machine` as root and registers it in
+each desktop login, because macOS looks the app up there. The LaunchDaemon has
+the label `ai.true-line.agent-bot-machine`: macOS keeps the old name of a
+signed job it has already listed, so the label used up to v0.12.14 could never
+show the app's name. The per-user agent and keyd keep their labels and still
+show the certificate holder's name, in the Homebrew owner's own login only.
 
 ## Target
 

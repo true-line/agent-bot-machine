@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Verify the standalone Developer ID executables before repacking them.
+# Verify the Developer ID executables and the app before repacking them.
 set -euo pipefail
 [[ $# -eq 2 && "$2" =~ ^[A-Z0-9]{10}$ ]] || { echo "usage: verify-darwin-clis TREE TEAM" >&2; exit 2; }
 tree="$1" team="$2"
-for name in managed-machine agent-bot-keyd; do
+for name in managed-machine agent-bot-keyd 'Agent-Bot Machine.app'; do
     case "$name" in
         managed-machine) id=ai.true-line.agent-bot-machine ;;
         agent-bot-keyd) id=ai.true-line.agent-bot-keyd ;;
+        'Agent-Bot Machine.app') id=ai.true-line.agent-bot-machine.app ;;
     esac
     # Developer ID chain, application signing leaf, team and executable ID.
     requirement="notarized and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$team\" and identifier \"$id\""

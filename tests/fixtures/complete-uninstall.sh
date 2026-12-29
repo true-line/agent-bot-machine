@@ -9,7 +9,10 @@ prefix=/opt/homebrew
 brew=$prefix/bin/brew
 mm=$prefix/bin/managed-machine
 tap=true-line/agent-bot-machine
-label=dev.qwts.agent-machine
+label=ai.true-line.agent-bot-machine
+old_label=dev.qwts.agent-machine
+app='/Library/Application Support/agent-bot-machine/Agent-Bot Machine.app'
+app_id=ai.true-line.agent-bot-machine.app
 hq=ai.true-line.agent-bot-hq-core
 session=ai.true-line.agent-bot-hq-session
 desktop="$(stat -f %u /dev/console)"
@@ -38,7 +41,59 @@ snapshot() {
         security dump-keychain "$(security default-keychain -d user | tr -d ' "')" | grep '"svce"' | sort -u | sed 's/^ */item /' || true
     } | sort -u > "$1"
 }
+# What macOS knows about apps in the desktop login, where it looks up the name
+# of a background service.
+lsregister() {
+    sudo launchctl asuser "$desktop" sudo -u "#$desktop" \
+        /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister "$@"
+}
+app_known() {
+    lsregister -dump > "$work/apps"
+    grep -q "$app_id" "$work/apps"
+}
+# Releases up to v0.12.14 ran the LaunchDaemon under the per-user agent's
+# label. An install must replace that job, or two services share the socket.
+add_old_daemon() {
+    sudo tee "/Library/LaunchDaemons/$old_label.plist" >/dev/null <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>$old_label</string>
+<key>ProgramArguments</key><array><string>/bin/sleep</string><string>100000</string></array>
+<key>RunAtLoad</key><true/>
+</dict></plist>
+PLIST
+    sudo launchctl bootstrap system "/Library/LaunchDaemons/$old_label.plist"
+}
+# The service as a release up to v0.12.14 left it: the same program, under the
+# old label and without the app's name.
+to_old_daemon() {
+    sudo cp "/Library/LaunchDaemons/$label.plist" "$work/old.plist"
+    sudo plutil -replace Label -string "$old_label" "$work/old.plist"
+    sudo plutil -remove AssociatedBundleIdentifiers "$work/old.plist"
+    sudo launchctl bootout "system/$label"
+    for ((i=0;i<100;i++)); do sudo launchctl print "system/$label" >/dev/null 2>&1 || break; sleep 0.1; done
+    lsregister -u "$app"
+    sudo rm -rf "/Library/LaunchDaemons/$label.plist" "$(dirname "$app")"
+    sudo install -o root -g wheel -m 0644 "$work/old.plist" "/Library/LaunchDaemons/$old_label.plist"
+    sudo launchctl bootstrap system "/Library/LaunchDaemons/$old_label.plist"
+}
+still_paired() {
+    wait_for answers _agent-bot-hq
+    if answers nobody; then fail 'Machine answers an unrelated account'; fi
+    [[ "$("$mm" secret get ci-file)" == 'file secret' ]] || fail 'the file secret is lost'
+    [[ "$("$mm" secret get ci-keychain --store keychain)" == 'keychain secret' ]] || fail 'the keychain secret is lost'
+}
+check_name() {
+    [[ ! -e "/Library/LaunchDaemons/$old_label.plist" ]] || fail 'the old LaunchDaemon is still there'
+    if sudo launchctl print "system/$old_label" >/dev/null 2>&1; then fail 'the old service still runs'; fi
+    [[ "$(plutil -extract AssociatedBundleIdentifiers raw "/Library/LaunchDaemons/$label.plist")" == "$app_id" ]] || fail 'the service does not name its app'
+    [[ "$(stat -f %Su "$app")" == root ]] || fail 'root does not own the app'
+    codesign --verify --strict "$app"
+    app_known || fail 'macOS does not know the app in the desktop login'
+}
 compare() {
+    if app_known; then fail 'macOS still knows the app'; fi
     if sudo launchctl print "gui/$desktop/$session" >/dev/null 2>&1; then fail 'the login helper still runs'; fi
     if trusted; then fail 'Homebrew still trusts the tap'; fi
     comm -13 "$work/before" "$1" > "$work/new"
@@ -50,6 +105,8 @@ compare() {
     # time. In ~/Library, look only where a removal deletes things.
     comm -23 "$work/before" "$1" | awk '
         /^(system|user) job / || /^\/private\/(var|tmp|etc\/cups\/certs)/ { next }
+        # macOS writes a crash or usage report under a hidden name first.
+        /^\/Library\/Logs\/DiagnosticReports\// { next }
         /^\/Users\/[^\/]*\/Library\// && !/^\/Users\/[^\/]*\/Library\/(LaunchAgents|Keychains)\// { next }
         /\/com\.apple\./ { next }
         { print }' > "$work/lost"
@@ -87,7 +144,12 @@ install_all() {
     fi
     "$brew" install --formula "$tap/managed-machine"
     "$mm" daemon install
+    add_old_daemon
     sudo "$mm" system-daemon install
+    check_name
+    # Installing again is how an upgrade restarts the service.
+    sudo "$mm" system-daemon install
+    check_name
     wait_for running
     wait_for test -S "$prefix/var/agent-machine/daemon.sock"
     plan="$("$mm" members plan --json | jq -r '.. | .plan_id? // empty' | head -1)"
@@ -137,11 +199,37 @@ for round in first second; do
     grep -q 'ci-keychain (keychain)' "$work/warning" || fail 'the warning does not name the keychain secret'
     sudo launchctl print "system/$label" >/dev/null || fail 'the service stopped without agreement'
 
+    # The first round removes only the new service. The second one also has the
+    # old service, and an older version that an upgrade left installed.
+    if [[ "$round" == second ]]; then
+        add_old_daemon
+        cp -R "$(cd "$prefix/opt/managed-machine" && pwd -P)" "$prefix/Cellar/managed-machine/0.0.1"
+    fi
     step "$round round: remove everything"
     echo remove | "$mm" uninstall --all --json
     snapshot "$work/after"
     compare "$work/after"
 done
+
+step 'after an upgrade the old service keeps working until an install replaces it'
+"$brew" tap "$tap" "file://$source_tap"
+install_all
+to_old_daemon
+still_paired
+"$mm" system-daemon status --json | grep -q running || fail 'the status misses the old service'
+if "$mm" daemon install > "$work/refusal" 2>&1; then fail 'installed a second service'; fi
+grep -q 'brew upgrade agent-bot-hq' "$work/refusal" || fail 'the refusal does not say to upgrade HQ'
+sudo "$mm" system-daemon install
+check_name
+wait_for running
+still_paired
+
+step 'the removal also works with only the old service'
+to_old_daemon
+still_paired
+"$mm" uninstall --all --yes
+snapshot "$work/after"
+compare "$work/after"
 
 step 'a plain brew uninstall stops the service, and a reinstall can finish the removal'
 "$brew" tap "$tap" "file://$source_tap"

@@ -93,29 +93,29 @@ func Elevate(executable string) error {
 	return nil
 }
 
-// Root removes what root owns: both LaunchDaemons, HQ's code, the HQ
-// account with its home, and the receipt store. Every step tolerates an
-// earlier partial run.
-func Root(machineLabel, machinePlist string) error {
+// Root removes what root owns besides Machine's own LaunchDaemon: HQ's
+// services and code, Machine's app, the HQ account with its home, and the
+// receipt store. Every step tolerates an earlier partial run.
+func Root() error {
 	users, err := dscl("-list", "/Users", "UniqueID")
 	if err != nil {
 		return fmt.Errorf("cannot list accounts: %s", users)
 	}
 	for _, uid := range personUIDs(users) {
-		if err := stopJob("gui/" + uid + "/" + hqSessionLabel); err != nil {
+		if err := StopJob("gui/" + uid + "/" + hqSessionLabel); err != nil {
 			return err
 		}
 	}
-	if err := stopJob("system/" + hqLabel); err != nil {
+	if err := StopJob("system/" + hqLabel); err != nil {
 		return err
 	}
-	if err := stopJob("system/" + machineLabel); err != nil {
-		return err
-	}
-	for _, p := range []string{hqSessionPlist, hqPlist, machinePlist} {
+	for _, p := range []string{hqSessionPlist, hqPlist} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+	}
+	if err := App(); err != nil {
+		return err
 	}
 	for _, p := range []string{hqCode, hqSessionDir} {
 		if err := os.RemoveAll(p); err != nil {
@@ -126,6 +126,76 @@ func Root(machineLabel, machinePlist string) error {
 		return err
 	}
 	return os.RemoveAll(receiptStore)
+}
+
+const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+// InstallApp copies the app that names Machine's service to appDir and makes it
+// known in every desktop login. macOS looks there for the app that a launchd
+// job names, when the job is first loaded. It reports false when the package
+// has no app.
+func InstallApp(source string) (bool, error) {
+	if info, err := os.Lstat(source); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	} else if !info.IsDir() {
+		return false, fmt.Errorf("%s is not an app", source)
+	}
+	if err := os.RemoveAll(appDir); err != nil {
+		return false, err
+	}
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		return false, err
+	}
+	app := filepath.Join(appDir, filepath.Base(source))
+	for _, args := range [][]string{
+		{"/usr/bin/ditto", "--noextattr", "--noqtn", source, app},
+		{"/usr/sbin/chown", "-R", "root:wheel", appDir},
+		{"/bin/chmod", "-R", "u=rwX,go=rX", appDir},
+		{"/usr/bin/codesign", "--verify", "--strict", app},
+	} {
+		if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
+			return false, fmt.Errorf("install %s: %s: %w", filepath.Base(app), strings.TrimSpace(string(out)), err)
+		}
+	}
+	return true, inDesktops(lsregister, "-f", app)
+}
+
+// App removes the app that names Machine's service, also from what macOS
+// knows in every desktop login.
+func App() error {
+	apps, err := filepath.Glob(filepath.Join(appDir, "*.app"))
+	if err != nil {
+		return err
+	}
+	for _, app := range apps {
+		if err := inDesktops(lsregister, "-u", app); err != nil {
+			return err
+		}
+	}
+	return os.RemoveAll(appDir)
+}
+
+// inDesktops runs a command as each person who is signed in to the desktop.
+// Fast user switching allows more than one.
+func inDesktops(args ...string) error {
+	users, err := dscl("-list", "/Users", "UniqueID")
+	if err != nil {
+		return fmt.Errorf("cannot list accounts: %s", users)
+	}
+	for _, uid := range personUIDs(users) {
+		if on, err := loaded("gui/" + uid); err != nil {
+			return err
+		} else if !on {
+			continue
+		}
+		as := append([]string{"asuser", uid, "/usr/bin/sudo", "-u", "#" + uid}, args...)
+		if out, err := exec.Command("/bin/launchctl", as...).CombinedOutput(); err != nil {
+			return fmt.Errorf("%s: %s: %w", filepath.Base(args[0]), strings.TrimSpace(string(out)), err)
+		}
+	}
+	return nil
 }
 
 func loaded(target string) (bool, error) {
@@ -142,7 +212,8 @@ func loaded(target string) (bool, error) {
 	return false, fmt.Errorf("cannot read launchd job %s: %w", target, err)
 }
 
-func stopJob(target string) error {
+// StopJob unloads a launchd job and waits until launchd has let go of it.
+func StopJob(target string) error {
 	on, err := loaded(target)
 	if err != nil || !on {
 		return err
@@ -286,7 +357,8 @@ func HQFormula(prefix string, env []string) error {
 	if _, err := os.Lstat(filepath.Join(prefix, "Cellar", hqFormula)); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	return runBrew(prefix, env, "uninstall", "--formula", brew.MachineTap+"/"+hqFormula)
+	// An upgrade can leave older versions installed; --force removes them all.
+	return runBrew(prefix, env, "uninstall", "--force", "--formula", brew.MachineTap+"/"+hqFormula)
 }
 
 // untrustTap withdraws the trust in the tap that install.sh asked Homebrew

@@ -6,12 +6,13 @@ import (
 )
 
 func TestSystemDaemonPlistRunsAsPrefixOwner(t *testing.T) {
-	body, err := systemDaemonPlist("/opt/homebrew/opt/managed-machine/bin/managed-machine", "admin", "/Users/admin")
+	body, err := systemDaemonPlist("/opt/homebrew/opt/managed-machine/bin/managed-machine", "admin", "/Users/admin", true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"<string>dev.qwts.agent-machine</string>",
+		"<string>ai.true-line.agent-bot-machine</string>",
+		"<key>AssociatedBundleIdentifiers</key>\n\t<string>ai.true-line.agent-bot-machine.app</string>",
 		"<key>UserName</key>\n\t<string>admin</string>",
 		"<string>/opt/homebrew/opt/managed-machine/bin/managed-machine</string>\n\t\t<string>daemon</string>\n\t\t<string>run</string>",
 		"<key>HOME</key>\n\t\t<string>/Users/admin</string>",
@@ -20,6 +21,10 @@ func TestSystemDaemonPlistRunsAsPrefixOwner(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("plist lacks %q:\n%s", want, body)
 		}
+	}
+	unnamed, err := systemDaemonPlist("/opt/homebrew/opt/managed-machine/bin/managed-machine", "admin", "/Users/admin", false)
+	if err != nil || strings.Replace(body, associatedApp, "", 1) != unnamed {
+		t.Fatalf("without the app the plist must only lose its key (%v):\n%s", err, unnamed)
 	}
 	if strings.Contains(body, "LimitLoadToSessionType") {
 		t.Fatal("a LaunchDaemon must not be limited to login sessions")
@@ -31,7 +36,7 @@ func TestSystemDaemonPlistRunsAsPrefixOwner(t *testing.T) {
 		{"/opt/mm", "a<b", "/Users/admin"},
 		{"/opt/mm", "admin", "Users/admin"},
 	} {
-		if _, err := systemDaemonPlist(bad[0], bad[1], bad[2]); err == nil {
+		if _, err := systemDaemonPlist(bad[0], bad[1], bad[2], true); err == nil {
 			t.Fatalf("accepted %v", bad)
 		}
 	}
