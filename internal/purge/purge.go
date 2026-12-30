@@ -137,6 +137,8 @@ func userPaths(home, prefix string) []string {
 		filepath.Join(home, ".local", "state", "agent-bot", "keyd"),
 		filepath.Join(home, "Library", "Application Support", "managed-machine"),
 		filepath.Join(prefix, "var", "agent-machine"),
+		// Where people were told to move it when its key had no private key.
+		filepath.Join(prefix, "var", "agent-machine.old"),
 	}
 }
 

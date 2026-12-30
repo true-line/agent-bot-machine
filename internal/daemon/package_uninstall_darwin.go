@@ -593,6 +593,12 @@ func inspectServiceLifecycle(caller Caller, root, executable, verb string, readJ
 	}}, nil
 }
 
+// keepAgent names the file that stopped a command, and what to do with one
+// that an older install left behind.
+func keepAgent(why, path string) error {
+	return fmt.Errorf("%s: %s. If an older install left it, run 'mv \"%s\" \"%s.old\"' and log out or restart, then try again", why, path, path, path)
+}
+
 func inspectUserServices(caller Caller, readJob func(int, string, string) ([]byte, bool, error), includeKeyd, allowIndependentKeyd bool, accept func(string, bool, bool) bool) (*packageServiceSnapshot, error) {
 	var snapshot packageServiceSnapshot
 	agents := filepath.Join(caller.RegisteredHome, "Library", "LaunchAgents")
@@ -616,7 +622,7 @@ func inspectUserServices(caller Caller, readJob func(int, string, string) ([]byt
 		info, err := os.Lstat(path)
 		if err == nil {
 			if !info.Mode().IsRegular() || info.Size() > 64<<10 || int(info.Sys().(*syscall.Stat_t).Uid) != caller.UID || info.Mode().Perm()&0022 != 0 || info.Sys().(*syscall.Stat_t).Nlink != 1 {
-				return nil, errors.New("preserving an unverified Machine LaunchAgent file")
+				return nil, keepAgent("preserving an unverified Machine LaunchAgent file", path)
 			}
 			data, err := os.ReadFile(path)
 			if err != nil {
@@ -630,7 +636,7 @@ func inspectUserServices(caller Caller, readJob func(int, string, string) ([]byt
 				} `xml:"dict>array"`
 			}
 			if xml.Unmarshal(data, &plist) != nil || len(plist.Arrays) == 0 {
-				return nil, errors.New("preserving an unrecognized Machine LaunchAgent")
+				return nil, keepAgent("preserving an unrecognized Machine LaunchAgent", path)
 			}
 			var program string
 			for _, array := range plist.Arrays {
@@ -639,13 +645,13 @@ func inspectUserServices(caller Caller, readJob func(int, string, string) ([]byt
 					!keyd && len(args) == 3 && args[1] == "daemon" && args[2] == "run"
 				if valid {
 					if program != "" {
-						return nil, errors.New("preserving an unrecognized Machine LaunchAgent")
+						return nil, keepAgent("preserving an unrecognized Machine LaunchAgent", path)
 					}
 					program = args[0]
 				}
 			}
 			if program == "" {
-				return nil, errors.New("preserving an unrecognized Machine LaunchAgent")
+				return nil, keepAgent("preserving an unrecognized Machine LaunchAgent", path)
 			}
 			var managed bool
 			if keyd {
@@ -664,7 +670,7 @@ func inspectUserServices(caller Caller, readJob func(int, string, string) ([]byt
 				snapshot.retainedKeyd = true
 				independent = true
 			} else if !managed || !accept(program, keyd, true) {
-				return nil, errors.New("preserving a customized or unrelated Machine LaunchAgent")
+				return nil, keepAgent("preserving a customized or unrelated Machine LaunchAgent", path)
 			}
 			recordedProgram = program
 			leaf.info, leaf.body = info, data

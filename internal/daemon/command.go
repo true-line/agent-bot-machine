@@ -133,14 +133,14 @@ func run(deps Deps, ctx cli.Context, args []string) (result cli.Result) {
 		return firstHQ(deps, args[1:])
 	}
 	var verb, enroll, fingerprint, clientName, userName, requiredIdentity, priorKeydPath, priorKeydSHA string
-	var enrollSet, fingerprintSet, userSet, debug, identitySet, priorKeydPathSet, priorKeydSet bool
+	var enrollSet, fingerprintSet, userSet, debug, newIdentity, identitySet, priorKeydPathSet, priorKeydSet bool
 	var clientCount int
 	var owner ownerPairOptions
 	clientName = "terminal"
 	if d := command.Parse(args, command.Spec{
 		Positional:     &verb,
 		PositionalName: "daemon verb",
-		Bools:          map[string]*bool{"--debug": &debug, "--owner-challenge": &owner.challenge},
+		Bools:          map[string]*bool{"--debug": &debug, newIdentityFlag: &newIdentity, "--owner-challenge": &owner.challenge},
 		Values: map[string]command.Flag{
 			"--prior-keyd-path":   {Value: &priorKeydPath, Set: &priorKeydPathSet},
 			"--prior-keyd-sha256": {Value: &priorKeydSHA, Set: &priorKeydSet},
@@ -174,6 +174,9 @@ func run(deps Deps, ctx cli.Context, args []string) (result cli.Result) {
 	}
 	if debug && verb != "install" {
 		return cli.Result{Diagnostic: command.UsageErr("--debug is only valid with install")}
+	}
+	if newIdentity && verb != "install" {
+		return cli.Result{Diagnostic: command.UsageErr(newIdentityFlag + " is only valid with install")}
 	}
 	hqEnroll := verb == "pair" && enrollSet && clientName == "agent-daemon"
 	if userSet && hqEnroll && userName == "" {
@@ -337,7 +340,7 @@ func run(deps Deps, ctx cli.Context, args []string) (result cli.Result) {
 		}
 		return cli.Result{Records: []*output.Record{rec}}
 	case "install", "start":
-		return ensureService(deps, ctx, caller, goos, root, userName, verb == "install", debug)
+		return ensureService(deps, ctx, caller, goos, root, userName, verb == "install", debug, newIdentity)
 	case "stop", "uninstall":
 		path, err := unitPath(goos, root)
 		if err != nil {
@@ -476,8 +479,18 @@ func run(deps Deps, ctx cli.Context, args []string) (result cli.Result) {
 	}
 }
 
-func ensureService(deps Deps, ctx cli.Context, caller Caller, goos, root, userName string, install, debug bool) cli.Result {
+func ensureService(deps Deps, ctx cli.Context, caller Caller, goos, root, userName string, install, debug, newIdentity bool) cli.Result {
+	var retired string
+	if newIdentity {
+		var err error
+		if retired, err = retireOrphanKey(root); err != nil {
+			return serviceFailed(err)
+		}
+	}
 	if err := checkChannelIdentity(root); err != nil {
+		if orphanKey(root, err) {
+			err = explainOrphanKey(ChannelDir())
+		}
 		return serviceFailed(err)
 	}
 	if err := prepareMachineLifecycle(root); err != nil {
@@ -550,6 +563,9 @@ func ensureService(deps Deps, ctx cli.Context, caller Caller, goos, root, userNa
 		debugState = "on"
 	}
 	rec := output.New().Set("service", "agent-machine").Set("scope", "user").Set("state", state).Set("path", path).Set("debug_client", debugState)
+	if retired != "" {
+		rec.Set("retired_key", retired)
+	}
 	return cli.Result{Records: []*output.Record{rec}}
 }
 

@@ -231,6 +231,45 @@ still_paired
 snapshot "$work/after"
 compare "$work/after"
 
+step 'an install says how to go on from what an older one left, and then does'
+"$brew" tap "$tap" "file://$source_tap"
+if [[ "$has_trust" == true ]]; then "$brew" trust https://github.com/true-line/agent-bot-machine.git; fi
+"$brew" install --formula "$tap/managed-machine"
+channel=$prefix/var/agent-machine
+mkdir -p "$channel"
+openssl rand 32 > "$channel/daemon.pub"
+cp "$channel/daemon.pub" "$work/old.pub"
+if "$mm" daemon install > "$work/refusal" 2>&1; then fail 'took over the published key without being told'; fi
+grep -F 'daemon install --new-identity' "$work/refusal" || { cat "$work/refusal"; fail 'the refusal does not say how to go on'; }
+cmp "$channel/daemon.pub" "$work/old.pub" || fail 'the refusal changed the published key'
+"$mm" daemon install --new-identity
+sudo "$mm" system-daemon install
+wait_for running
+wait_for test -S "$channel/daemon.sock"
+if cmp -s "$channel/daemon.pub" "$work/old.pub"; then fail 'the old key is still published'; fi
+cmp "$channel"/daemon.pub.retired-* "$work/old.pub" || fail 'the old key was not kept'
+apply_plan() {
+    plan="$("$mm" members plan --json | jq -r '.. | .plan_id? // empty' | head -1)"
+    sudo "$mm" members apply "$plan" --admin --json
+}
+says_how() {
+    if apply_plan > "$work/refusal" 2>&1; then fail "made the HQ account over an old $1"; fi
+    grep -F 'agent-bot-hq service purge' "$work/refusal" || { cat "$work/refusal"; fail "the refusal does not say how to clear the $1"; }
+}
+sudo dscl . -create /Groups/_agent-bot-hq
+sudo dscl . -create /Groups/_agent-bot-hq PrimaryGroupID 399
+sudo dscl . -create /Groups/_agent-bot-hq RealName 'Agent Bot HQ'
+says_how group
+sudo dscl . -delete /Groups/_agent-bot-hq
+sudo mkdir -m 0700 /var/agent-bot-hq
+says_how home
+if dscl . -read /Groups/_agent-bot-hq >/dev/null 2>&1; then fail 'the refused account left its group'; fi
+sudo rmdir /var/agent-bot-hq
+apply_plan
+"$mm" uninstall --all --yes
+snapshot "$work/after"
+compare "$work/after"
+
 step 'a plain brew uninstall stops the service, and a reinstall can finish the removal'
 "$brew" tap "$tap" "file://$source_tap"
 install_all
