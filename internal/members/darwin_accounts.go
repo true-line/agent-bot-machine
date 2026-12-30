@@ -365,6 +365,15 @@ func darwinCreateRoleAccount(name, home, label string, expectedID int) error {
 	return darwinCreateRoleAccountUsing(name, home, label, expectedID, freeDarwinID)
 }
 
+// leftoverAdvice says how to clear what an earlier HQ left without its
+// account. It can hold that HQ's keys, so an apply never removes it.
+func leftoverAdvice(label string) string {
+	if label != darwinHQRoleName {
+		return ""
+	}
+	return " without its account, left by an earlier HQ; 'agent-bot-hq setup' offers to clear it, or run 'sudo agent-bot-hq service purge'"
+}
+
 func darwinCreateRoleAccountUsing(name, home, label string, expectedID int,
 	selectID func(map[string]string, map[string]string, func(string) (bool, error)) (int, error)) (result error) {
 	lock, err := os.OpenFile(filepath.Join(receiptsDir(), ".role-account.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
@@ -387,7 +396,7 @@ func darwinCreateRoleAccountUsing(name, home, label string, expectedID int,
 		return fmt.Errorf("an account named %s already exists", name)
 	}
 	if _, ok := groups[name]; ok {
-		return fmt.Errorf("a group named %s already exists", name)
+		return fmt.Errorf("a group named %s already exists%s", name, leftoverAdvice(label))
 	}
 	if err := refuseVisibleDarwinName(name); err != nil {
 		return err
@@ -404,7 +413,9 @@ func darwinCreateRoleAccountUsing(name, home, label string, expectedID int,
 		return errors.New("reviewed role ID is no longer the next available ID")
 	}
 	num := strconv.Itoa(id)
-	if err := os.Mkdir(home, 0o700); err != nil {
+	if err := os.Mkdir(home, 0o700); errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("the home %s already exists%s", home, leftoverAdvice(label))
+	} else if err != nil {
 		return err
 	}
 	var created []string

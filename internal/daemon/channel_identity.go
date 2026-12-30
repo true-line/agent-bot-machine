@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,6 +16,49 @@ import (
 var legacyPrivateFiles = []string{"daemon.key", "client.key", "daemon.keychain-db", "peers"}
 
 var errChannelIdentity = errors.New("published Machine identity has no matching private key; restore the prefix owner's matching private daemon state before startup")
+
+// newIdentityFlag lets the prefix owner give up a published key that nothing
+// can sign with, such as one an older Machine left behind.
+const newIdentityFlag = "--new-identity"
+
+// explainOrphanKey tells the prefix owner what a published key without its
+// private key means and how to go on. An install never does that by itself:
+// HQ and Harbor would stop trusting this Machine without anyone knowing why.
+func explainOrphanKey(channel string) error {
+	return fmt.Errorf("%s is the public key of an earlier Machine on this Mac, and this account does not have its private key. "+
+		"If that Machine is gone, run 'managed-machine daemon install %s': it sets the old key aside and starts with this account's own key. "+
+		"An HQ or Harbor connection made with the old key must then be made again. "+
+		"If another account ran that Machine, or you have a backup of ~/.config/agent-machine, use that instead (%w)",
+		filepath.Join(channel, "daemon.pub"), newIdentityFlag, errChannelIdentity)
+}
+
+// orphanKey reports whether err is about a published key without its private
+// key that may be given up. The key of an owner-approved HQ enrollment may not.
+func orphanKey(root string, err error) bool {
+	if !errors.Is(err, errChannelIdentity) {
+		return false
+	}
+	state, stateErr := readOwnerPairState(stateDir(root))
+	return stateErr == nil && (state == nil || state.HQ == "")
+}
+
+// retireOrphanKey sets such a key aside, unless a running Machine may be
+// using it. It does nothing while the published key works or is absent.
+func retireOrphanKey(root string) (string, error) {
+	if err := checkChannelIdentity(root); err == nil || !orphanKey(root, err) {
+		return "", err
+	}
+	if SocketListening(ChannelSocket()) {
+		return "", errors.New("another Machine is running on this Mac and uses the published key; stop it before starting with a new one")
+	}
+	pin, err := readPublishedKey(ChannelDir())
+	if err != nil {
+		return "", err
+	}
+	published := filepath.Join(ChannelDir(), "daemon.pub")
+	retired := published + ".retired-" + publicFingerprint(pin)[:12]
+	return retired, os.Rename(published, retired)
+}
 
 // A stopped service can leave its public pin in the channel directory. Read
 // private custody without repairing it before install, startup or pairing can
