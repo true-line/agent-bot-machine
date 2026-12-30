@@ -257,7 +257,10 @@ says_how() {
     grep -F 'agent-bot-hq service purge' "$work/refusal" || { cat "$work/refusal"; fail "the refusal does not say how to clear the $1"; }
 }
 sudo dscl . -create /Groups/_agent-bot-hq
-sudo dscl . -create /Groups/_agent-bot-hq PrimaryGroupID 399
+# macOS refuses an id that another group has.
+gid=399
+while dscl . -list /Groups PrimaryGroupID | awk -v id="$gid" '$NF == id { used = 1 } END { exit !used }'; do gid=$((gid - 1)); done
+sudo dscl . -create /Groups/_agent-bot-hq PrimaryGroupID "$gid"
 sudo dscl . -create /Groups/_agent-bot-hq RealName 'Agent Bot HQ'
 says_how group
 sudo dscl . -delete /Groups/_agent-bot-hq
