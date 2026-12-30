@@ -7,8 +7,10 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -31,7 +33,7 @@ func TestOrphanChannelRefusesStartupWithoutChangingState(t *testing.T) {
 	deps.Activate = func(string) error { t.Fatal("activated service"); return nil }
 	for _, verb := range []string{"install", "start"} {
 		result := run(deps, cli.Context{}, []string{verb})
-		if result.Diagnostic == nil || result.Diagnostic.Message != errChannelIdentity.Error() {
+		if result.Diagnostic == nil || !strings.Contains(result.Diagnostic.Message, "daemon install --new-identity") || !strings.Contains(result.Diagnostic.Message, pin) {
 			t.Fatalf("%s did not explain missing custody: %+v", verb, result.Diagnostic)
 		}
 	}
@@ -49,6 +51,88 @@ func TestOrphanChannelRefusesStartupWithoutChangingState(t *testing.T) {
 	}
 	if got, err := os.ReadFile(socket); err != nil || string(got) != "stale socket marker" {
 		t.Fatalf("changed socket marker: %v", err)
+	}
+}
+
+func TestNewIdentityRetiresOnlyAnOrphanKey(t *testing.T) {
+	root, channel := t.TempDir(), t.TempDir()
+	t.Setenv(channelEnv, channel)
+	published := filepath.Join(channel, "daemon.pub")
+	if retired, err := retireOrphanKey(root); err != nil || retired != "" {
+		t.Fatalf("no key: %q, %v", retired, err)
+	}
+	old, _ := keyPair(t)
+	if err := os.WriteFile(published, old, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if result := run(owner(root), cli.Context{}, []string{"start", newIdentityFlag}); result.Diagnostic == nil {
+		t.Fatal("start accepted the flag")
+	}
+	result := run(owner(root), cli.Context{}, []string{"install", newIdentityFlag})
+	if result.Diagnostic != nil {
+		t.Fatalf("install: %+v", result.Diagnostic)
+	}
+	if _, err := os.Lstat(published); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the old key is still published: %v", err)
+	}
+	kept, err := filepath.Glob(published + ".retired-*")
+	if err != nil || len(kept) != 1 {
+		t.Fatalf("kept keys: %v, %v", kept, err)
+	}
+	if got, err := os.ReadFile(kept[0]); err != nil || !bytes.Equal(got, old) {
+		t.Fatalf("the old key changed: %v", err)
+	}
+
+	// A key that works stays, also with the flag.
+	dir := stateDir(root)
+	_, private := keyPair(t)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "daemon.key"), private.Seed(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeChannelPub(channel, private); err != nil {
+		t.Fatal(err)
+	}
+	if retired, err := retireOrphanKey(root); err != nil || retired != "" {
+		t.Fatalf("a working key was retired: %q, %v", retired, err)
+	}
+}
+
+func TestNewIdentityKeepsAKeyInUse(t *testing.T) {
+	root := t.TempDir()
+	channel, err := os.MkdirTemp("/tmp", "mm-channel-") // a socket path is short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(channel) })
+	t.Setenv(channelEnv, channel)
+	old, _ := keyPair(t)
+	published := filepath.Join(channel, "daemon.pub")
+	if err := os.WriteFile(published, old, 0644); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", ChannelSocket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if _, err := retireOrphanKey(root); err == nil || !strings.Contains(err.Error(), "another Machine is running") {
+		t.Fatalf("running Machine: %v", err)
+	}
+	listener.Close()
+	if err := os.MkdirAll(stateDir(root), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir(root), ownerPairFile), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := retireOrphanKey(root); err == nil {
+		t.Fatal("retired a key with an unreadable owner pairing record")
+	}
+	if got, err := os.ReadFile(published); err != nil || !bytes.Equal(got, old) {
+		t.Fatalf("the published key changed: %v", err)
 	}
 }
 
